@@ -719,11 +719,24 @@ WHERE score >= 8;
       return new Uint8Array(record.data);
     }
 
+    readTablePage(tableName, offset, limit) {
+      const table = `"${String(tableName).replaceAll('"', '""')}"`;
+      const statement = this.database.prepare(`SELECT * FROM "main".${table} LIMIT ? OFFSET ?`, [limit, offset]);
+      try {
+        const columns = statement.getColumnNames();
+        const values = [];
+        while (statement.step()) values.push(statement.get());
+        return { columns, values };
+      } finally {
+        statement.free();
+      }
+    }
+
     getSchema() {
       const master = this.database.exec(`
         SELECT type, name, tbl_name, sql
-        FROM sqlite_master
-        WHERE name NOT LIKE 'sqlite_%'
+        FROM main.sqlite_master
+        WHERE name NOT GLOB 'sqlite_*'
         ORDER BY CASE type
           WHEN 'table' THEN 1
           WHEN 'view' THEN 2
@@ -737,7 +750,7 @@ WHERE score >= 8;
       return rows.map(([type, name, tableName, sql]) => {
         const object = { type, name, tableName, sql: sql || "", columns: [], foreignKeys: [] };
         if (type === "table" || type === "view") {
-          const columnResult = this.database.exec(`PRAGMA table_info(${quoteSqlString(name)});`);
+          const columnResult = this.database.exec(`PRAGMA main.table_info(${quoteSqlString(name)});`);
           object.columns = (columnResult[0]?.values || []).map((column) => ({
             cid: column[0],
             name: column[1],
@@ -745,10 +758,13 @@ WHERE score >= 8;
             notNull: Boolean(column[3]),
             defaultValue: column[4],
             primaryKey: Boolean(column[5]),
+            primaryKeyPosition: column[5],
           }));
           if (type === "table") {
-            const foreignKeyResult = this.database.exec(`PRAGMA foreign_key_list(${quoteSqlString(name)});`);
+            const foreignKeyResult = this.database.exec(`PRAGMA main.foreign_key_list(${quoteSqlString(name)});`);
             object.foreignKeys = (foreignKeyResult[0]?.values || []).map((key) => ({
+              id: key[0],
+              sequence: key[1],
               table: key[2],
               from: key[3],
               to: key[4],

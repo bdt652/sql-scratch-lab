@@ -7,9 +7,9 @@
       name="description"
       content="SQLite Scratch Lab - tạo database, chạy SQL thật và dựng truy vấn bằng khối trực quan ngay trong trình duyệt."
     />
-    <meta name="theme-color" content="#6246ea" />
+    <meta name="theme-color" content="#ffffff" />
     <title>SQLite Scratch Lab</title>
-    <link rel="stylesheet" href="styles.css?v=20260720.10" />
+    <link rel="stylesheet" href="styles.css?v=20261215.3" />
   </head>
   <body>
     <div class="loading-screen" id="loadingScreen" role="status" aria-live="polite">
@@ -87,25 +87,19 @@
 
           <section id="schemaPane" class="explorer-pane" aria-labelledby="schemaPaneTitle">
             <div class="explorer-heading">
-              <div>
-                <span class="eyebrow">SCHEMA</span>
-                <h2 id="schemaPaneTitle">Đối tượng database</h2>
-              </div>
+              <h2 id="schemaPaneTitle">Bảng và đối tượng</h2>
               <button class="small-icon-button" id="refreshSchemaButton" type="button" title="Làm mới schema" aria-label="Làm mới schema">↻</button>
             </div>
             <label class="search-field">
               <span aria-hidden="true">⌕</span>
-              <input id="schemaSearchInput" type="search" placeholder="Tìm bảng, cột…" autocomplete="off" />
+              <input id="schemaSearchInput" type="search" aria-label="Tìm bảng hoặc cột" placeholder="Tìm bảng, cột…" autocomplete="off" />
             </label>
             <div id="schemaTree" class="schema-tree"></div>
           </section>
 
           <section id="historyPane" class="explorer-pane" hidden aria-labelledby="historyPaneTitle">
             <div class="explorer-heading">
-              <div>
-                <span class="eyebrow">QUERY LOG</span>
-                <h2 id="historyPaneTitle">Lịch sử câu lệnh</h2>
-              </div>
+              <h2 id="historyPaneTitle">Lịch sử câu lệnh</h2>
               <button class="text-button danger-text" id="clearHistoryButton" type="button">Xóa</button>
             </div>
             <div id="historyList" class="history-list"></div>
@@ -114,24 +108,18 @@
 
         <div class="studio-main">
           <section class="panel workbench-panel" aria-labelledby="workbenchTitle">
+            <h1 class="sr-only" id="workbenchTitle">Tạo câu lệnh SQL</h1>
             <div class="workbench-header">
-              <div class="workbench-heading">
+              <div class="segmented-tabs mode-tabs" role="tablist" aria-label="Chế độ nhập SQL">
+                <button class="segment-tab active" type="button" role="tab" aria-selected="true" data-mode-tab="blocks">Kéo thả</button>
+                <button class="segment-tab" type="button" role="tab" aria-selected="false" data-mode-tab="editor">SQL Editor</button>
+              </div>
+              <div class="workbench-tools">
                 <button class="explorer-toggle-button" id="explorerToggleButton" type="button" aria-controls="databaseExplorer" aria-expanded="false" title="Hiện cấu trúc và lịch sử database">
                   <span aria-hidden="true">▦</span>
                   <span id="explorerToggleLabel">CSDL</span>
                 </button>
-                <div>
-                  <h1 id="workbenchTitle">Tạo câu lệnh SQL</h1>
-                  <p>Kéo thả, xem SQL và chạy trực tiếp</p>
-                </div>
-              </div>
-              <div class="segmented-tabs mode-tabs" role="tablist" aria-label="Chế độ nhập SQL">
-                <button class="segment-tab active" type="button" role="tab" aria-selected="true" data-mode-tab="blocks">
-                  <span aria-hidden="true">▦</span> Kéo thả
-                </button>
-                <button class="segment-tab" type="button" role="tab" aria-selected="false" data-mode-tab="editor">
-                  <span aria-hidden="true">⌨</span> SQL Editor
-                </button>
+                <button class="explorer-toggle-button" id="schemaDiagramButton" type="button" aria-haspopup="dialog" aria-controls="schemaDiagram">Sơ đồ</button>
               </div>
             </div>
 
@@ -166,8 +154,7 @@
 
               <div class="code-editor-shell">
                 <div class="editor-titlebar">
-                  <div class="window-dots" aria-hidden="true"><i></i><i></i><i></i></div>
-                  <span>query.sql</span>
+                  <span>SQL</span>
                   <span class="transaction-badge" id="transactionBadge" hidden>Transaction đang mở</span>
                 </div>
                 <label class="sr-only" for="sqlEditor">Nhập câu lệnh SQL</label>
@@ -185,16 +172,15 @@ ORDER BY s.score DESC;</textarea>
                 <div class="editor-statusbar">
                   <span id="editorStats">4 dòng · 98 ký tự</span>
                   <span id="editorHint">Chọn một đoạn để chỉ chạy đoạn đó</span>
-                  <span>Ctrl/⌘ + Enter để chạy</span>
                 </div>
               </div>
 
               <div class="editor-actions">
                 <div class="execution-scope" id="executionScope">Sẽ chạy toàn bộ nội dung editor</div>
-                <button class="button run-button" id="runEditorButton" type="button">
+                <button class="button run-button" id="runEditorButton" type="button" aria-keyshortcuts="Control+Enter Meta+Enter">
                   <span aria-hidden="true">▶</span>
                   Chạy SQL
-                  <kbd>Ctrl ↵</kbd>
+                  <kbd>Ctrl/⌘ ↵</kbd>
                 </button>
               </div>
             </section>
@@ -203,28 +189,19 @@ ORDER BY s.score DESC;</textarea>
               <div class="block-studio-grid">
                 <aside class="block-palette-column" aria-labelledby="paletteTitle">
                   <div class="subpanel-heading">
-                    <div>
-                      <span class="eyebrow">HỘP CÔNG CỤ</span>
-                      <h2 id="paletteTitle">Khối câu lệnh</h2>
-                    </div>
-                    <span>Kéo hoặc bấm</span>
+                    <h2 id="paletteTitle">Khối SQL</h2>
                   </div>
                   <div id="blockPalette" class="block-palette"></div>
                 </aside>
 
                 <section class="block-workspace-column" aria-labelledby="workspaceTitle">
                   <div class="subpanel-heading">
-                    <div>
-                      <span class="eyebrow">KHÔNG GIAN LẮP GHÉP</span>
-                      <h2 id="workspaceTitle">Câu lệnh trực quan</h2>
-                    </div>
+                    <h2 id="workspaceTitle">Vùng ghép</h2>
                     <button class="text-button danger-text" id="clearBlocksButton" type="button">Xóa tất cả</button>
                   </div>
                   <div id="workspace" class="workspace" aria-label="Thả các khối SQL vào đây">
                     <div class="empty-workspace" id="emptyWorkspace">
-                      <div class="empty-blocks" aria-hidden="true"><span>CREATE</span><i>＋</i><span>SELECT</span></div>
-                      <h3>Thả khối vào đây</h3>
-                      <p>Bạn cũng có thể bấm một khối để thêm nhanh.</p>
+                      <p>Kéo khối vào đây hoặc bấm một khối để thêm.</p>
                     </div>
                     <div id="workspaceBlocks" class="workspace-blocks"></div>
                   </div>
@@ -236,23 +213,17 @@ ORDER BY s.score DESC;</textarea>
 
                 <aside class="block-preview-column" aria-labelledby="blockPreviewTitle">
                   <div class="subpanel-heading">
-                    <div>
-                      <span class="eyebrow">SQL ĐƯỢC TẠO</span>
-                      <h2 id="blockPreviewTitle">Câu lệnh</h2>
-                    </div>
-                    <button class="text-button" id="copyBlockSqlButton" type="button">Sao chép</button>
+                    <h2 id="blockPreviewTitle">SQL tạo ra</h2>
+                    <button class="text-button" id="copyBlockSqlButton" type="button" disabled>Sao chép</button>
                   </div>
                   <div class="sql-preview-shell">
                     <pre id="blockSqlPreview" class="sql-preview"><code><span class="sql-comment">-- Thêm khối để bắt đầu</span></code></pre>
                   </div>
-                  <div class="validation-message neutral" id="blockValidationMessage" role="status">
-                    <span aria-hidden="true">○</span>
-                    <p>SQL sẽ được kiểm tra tại đây.</p>
-                  </div>
+                  <div class="validation-message" id="blockValidationMessage" role="status"></div>
                   <div class="block-preview-actions">
                     <button class="button button-ghost" id="sendBlockToEditorButton" type="button" disabled>Đưa sang editor</button>
                     <button class="button run-button" id="runBlockButton" type="button" disabled>
-                      <span aria-hidden="true">▶</span> Chạy câu lệnh
+                      <span aria-hidden="true">▶</span> Chạy SQL
                     </button>
                   </div>
                 </aside>
@@ -262,19 +233,11 @@ ORDER BY s.score DESC;</textarea>
 
           <section class="panel results-panel" aria-labelledby="resultsTitle">
             <div class="results-header">
-              <div>
-                <span class="eyebrow">OUTPUT</span>
-                <h2 id="resultsTitle">Kết quả thực thi</h2>
-              </div>
+              <h2 id="resultsTitle" tabindex="-1">Kết quả</h2>
               <div class="results-header-actions">
-                <div class="result-meta" id="resultMeta">Chưa chạy câu lệnh</div>
-                <button class="text-button" id="clearResultsButton" type="button">Dọn kết quả</button>
+                <div class="result-meta" id="resultMeta" aria-live="polite">Chưa chạy câu lệnh</div>
+                <button class="text-button" id="clearResultsButton" type="button" hidden>Dọn kết quả</button>
               </div>
-            </div>
-            <div class="result-placeholder" id="resultPlaceholder">
-              <span aria-hidden="true">▦</span>
-              <h3>Sẵn sàng chạy SQL thật</h3>
-              <p>Kết quả, lỗi và số dòng thay đổi sẽ xuất hiện tại đây.</p>
             </div>
             <div id="resultOutput" class="result-output" hidden></div>
           </section>
@@ -284,12 +247,60 @@ ORDER BY s.score DESC;</textarea>
 
     <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="true"></div>
 
-    <dialog class="app-dialog database-dialog" id="databaseDialog">
+    <dialog class="app-dialog diagram-dialog" id="schemaDiagram" aria-labelledby="diagramTitle">
+      <header class="diagram-header">
+        <div>
+          <h2 id="diagramTitle">Sơ đồ quan hệ</h2>
+          <p class="diagram-database" id="diagramDatabaseName"></p>
+        </div>
+        <form method="dialog">
+          <button class="button button-ghost" type="submit" autofocus>Đóng</button>
+        </form>
+      </header>
+
+      <p class="diagram-empty" id="diagramEmpty" hidden>Cơ sở dữ liệu này chưa có bảng.</p>
+      <div id="diagramContent" hidden>
+        <div class="diagram-viewport" id="diagramViewport" role="region" aria-label="Sơ đồ các bảng" tabindex="0">
+          <div class="diagram-stage" id="diagramStage">
+            <svg class="diagram-edges" aria-hidden="true" focusable="false">
+              <defs>
+                <marker id="diagramArrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+                  <path fill="#818ba8" d="M0 0 7 3.5 0 7Z" />
+                </marker>
+                <marker id="diagramArrowActive" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+                  <path fill="#6246ea" d="M0 0 7 3.5 0 7Z" />
+                </marker>
+              </defs>
+              <g id="diagramLinks"></g>
+            </svg>
+            <div class="diagram-columns" id="diagramColumns"></div>
+          </div>
+        </div>
+
+        <div class="diagram-details">
+          <section class="diagram-data" aria-labelledby="diagramPreviewTitle">
+            <div class="diagram-section-heading">
+              <h3 id="diagramPreviewTitle">Dữ liệu</h3>
+              <span class="diagram-page-status" id="diagramPageStatus" aria-live="polite"></span>
+            </div>
+            <div id="diagramPreview"></div>
+            <div class="diagram-pagination" id="diagramPagination" hidden>
+              <button class="button button-ghost button-small" id="diagramPrevious" type="button" disabled>Trang trước</button>
+              <button class="button button-ghost button-small" id="diagramNext" type="button" disabled>Trang sau</button>
+            </div>
+          </section>
+          <section class="diagram-relations" aria-labelledby="diagramRelationsTitle">
+            <h3 id="diagramRelationsTitle">Quan hệ của bảng</h3>
+            <div id="diagramRelationships"></div>
+          </section>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog class="app-dialog database-dialog" id="databaseDialog" aria-labelledby="databaseDialogTitle">
       <form id="databaseForm" method="dialog">
         <button class="dialog-close" value="cancel" formnovalidate aria-label="Đóng">×</button>
-        <div class="dialog-badge" aria-hidden="true">▰</div>
-        <span class="eyebrow">DATABASE MỚI</span>
-        <h2>Tạo một SQLite database</h2>
+        <h2 id="databaseDialogTitle">Tạo database</h2>
         <p class="dialog-description">Database được lưu trong trình duyệt này và có thể xuất thành file `.sqlite` bất cứ lúc nào.</p>
 
         <label class="form-field">
@@ -316,13 +327,11 @@ ORDER BY s.score DESC;</textarea>
       </form>
     </dialog>
 
-    <dialog class="app-dialog help-dialog" id="helpDialog">
+    <dialog class="app-dialog help-dialog" id="helpDialog" aria-labelledby="helpDialogTitle">
       <form method="dialog">
         <button class="dialog-close" value="close" aria-label="Đóng hướng dẫn">×</button>
       </form>
-      <div class="dialog-badge" aria-hidden="true">⌘</div>
-      <span class="eyebrow">HƯỚNG DẪN NHANH</span>
-      <h2>Hai cách làm việc với SQLite</h2>
+      <h2 id="helpDialogTitle">Hướng dẫn sử dụng</h2>
       <div class="help-grid">
         <article>
           <span aria-hidden="true">⌨</span>
@@ -351,8 +360,8 @@ ORDER BY s.score DESC;</textarea>
     </dialog>
 
     <script src="vendor/sql-wasm.js?v=1.14.1"></script>
-    <script src="database.js?v=20260720.10"></script>
-    <script src="block-builder.js?v=20260720.10"></script>
-    <script src="app.js?v=20260720.10"></script>
+    <script src="database.js?v=20261215.2"></script>
+    <script src="block-builder.js?v=20261215.1"></script>
+    <script src="app.js?v=20261215.3"></script>
   </body>
 </html>

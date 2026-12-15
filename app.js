@@ -6,7 +6,11 @@
   const EXPLORER_VISIBILITY_KEY = "sqlite-scratch-explorer-visible-v1";
   const MAX_HISTORY = 50;
   const MAX_RENDERED_ROWS = 1000;
+  const DIAGRAM_PAGE_SIZE = 50;
+  const DIAGRAM_DRAG_THRESHOLD = 6;
+  const diagramPositions = new WeakMap();
   const elements = {};
+  const diagram = { tables: [], relationships: [], selected: null, offset: 0, drag: null, suppressClick: false };
   const state = {
     workspace: null,
     builder: null,
@@ -31,9 +35,12 @@
     "schemaTree", "historyPane", "clearHistoryButton", "historyList", "editorMode", "blocksMode",
     "templateSelect", "insertTemplateButton", "explainButton", "clearEditorButton", "sqlEditor",
     "transactionBadge", "editorStats", "editorHint", "executionScope", "runEditorButton",
-    "clearResultsButton", "resultMeta", "resultPlaceholder", "resultOutput", "toastRegion",
+    "clearResultsButton", "resultsTitle", "resultMeta", "resultOutput", "toastRegion",
     "databaseDialog", "databaseForm", "databaseNameInput", "confirmCreateDatabaseButton", "helpDialog",
     "studioLayout", "databaseExplorer", "explorerToggleButton", "explorerToggleLabel", "collapseExplorerButton",
+    "schemaDiagramButton", "schemaDiagram", "diagramDatabaseName", "diagramEmpty", "diagramContent",
+    "diagramViewport", "diagramStage", "diagramColumns", "diagramLinks", "diagramPreviewTitle",
+    "diagramPageStatus", "diagramPreview", "diagramPagination", "diagramPrevious", "diagramNext", "diagramRelationships",
   ];
 
   function cacheElements() {
@@ -133,10 +140,11 @@
     elements.runEditorButton.disabled = busy;
     elements.runEditorButton.classList.toggle("is-running", busy);
     elements.databaseSelect.disabled = busy;
+    elements.schemaDiagramButton.disabled = busy;
     if (busy) {
       elements.runEditorButton.innerHTML = '<span class="button-spinner" aria-hidden="true"></span>Đang chạy…';
     } else {
-      elements.runEditorButton.innerHTML = '<span aria-hidden="true">▶</span>Chạy SQL<kbd>Ctrl ↵</kbd>';
+      elements.runEditorButton.innerHTML = '<span aria-hidden="true">▶</span>Chạy SQL<kbd>Ctrl/⌘ ↵</kbd>';
     }
   }
 
@@ -489,9 +497,265 @@
     return escapeHtml(value);
   }
 
+  function renderResultTable(columns, rows) {
+    return `
+      <div class="table-scroll" tabindex="0">
+        <table class="result-table">
+          <thead><tr>${columns.map((column) => `<th scope="col">${escapeHtml(column)}</th>`).join("")}</tr></thead>
+          <tbody>${rows.map((row) => `<tr>${row.map((value) => `<td>${renderValue(value)}</td>`).join("")}</tr>`).join("")}</tbody>
+        </table>
+      </div>`;
+  }
+
+  function getDiagramRelationships(tables) {
+    const foldName = (name) => name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+    const byName = new Map(tables.map((table) => [foldName(table.name), table]));
+    return tables.flatMap((table) => {
+      const groups = new Map();
+      table.foreignKeys.forEach((key) => {
+        if (!groups.has(key.id)) groups.set(key.id, []);
+        groups.get(key.id).push(key);
+      });
+      return Array.from(groups.values(), (keys) => {
+        keys.sort((left, right) => left.sequence - right.sequence);
+        const referencedName = keys[0].table;
+        const target = byName.get(foldName(referencedName));
+        const targetKey = new Map(target?.columns.filter((column) => column.primaryKey)
+          .map((column) => [column.primaryKeyPosition, column.name]));
+        return {
+          source: table.name,
+          sourceColumns: keys.map((key) => key.from),
+          target: target?.name ?? null,
+          referencedName,
+          targetColumns: keys.map((key) => key.to ?? targetKey.get(key.sequence + 1)),
+        };
+      });
+    });
+  }
+
+  function getDiagramColumns(tables, relationships) {
+    const children = new Set(tables.map((table) => table.name));
+    const outgoing = new Map(tables.map((table) => [table.name, []]));
+    const rank = new Map();
+    relationships.forEach(({ source, target }) => {
+      if (target === null || target === source) return;
+      children.delete(target);
+      outgoing.get(source).push(target);
+    });
+    for (const name of [...children, ...outgoing.keys()]) {
+      if (rank.has(name)) continue;
+      rank.set(name, 0);
+      const queue = [name];
+      for (const source of queue) {
+        for (const target of outgoing.get(source)) {
+          if (rank.has(target)) continue;
+          rank.set(target, rank.get(source) + 1);
+          queue.push(target);
+        }
+      }
+    }
+    const columns = [[], [], []];
+    const standalone = children.size === tables.length;
+    tables.forEach((table, index) => {
+      const column = standalone ? index % columns.length : Math.min(rank.get(table.name), columns.length - 1);
+      columns[column].push({ table, index });
+    });
+    return columns.filter((column) => column.length);
+  }
+
+  function renderDiagramCard(table, index) {
+    const foreign = new Set(table.foreignKeys.map((key) => key.from));
+    const keyColumns = table.columns.filter((column) => column.primaryKey || foreign.has(column.name));
+    const otherColumns = table.columns.filter((column) => !column.primaryKey && !foreign.has(column.name));
+    const visible = [...keyColumns, ...otherColumns].slice(0, 5);
+    const remaining = table.columns.length - visible.length;
+    return `
+      <button class="diagram-card" type="button" draggable="false" data-diagram-table="${index}" aria-pressed="false" aria-label="Xem bảng ${escapeHtml(table.name)}">
+        <span class="diagram-card-title">${escapeHtml(table.name)}</span>
+        <span class="diagram-fields">
+          ${visible.map((column) => `
+            <span class="diagram-field" title="${escapeHtml(column.name)}">
+              <span class="diagram-field-name">${escapeHtml(column.name)}</span>
+              ${column.primaryKey ? '<abbr class="diagram-key diagram-key-primary" title="Khóa chính">PK</abbr>' : ""}
+              ${foreign.has(column.name) ? '<abbr class="diagram-key diagram-key-foreign" title="Khóa ngoại">FK</abbr>' : ""}
+            </span>`).join("")}
+          ${remaining ? `<span class="diagram-field-count">+${remaining} cột</span>` : ""}
+        </span>
+      </button>`;
+  }
+
+  function drawDiagramLinks() {
+    if (!elements.schemaDiagram.open || !diagram.relationships.length) return;
+    const stage = elements.diagramStage.getBoundingClientRect();
+    const cards = new Map(Array.from(elements.diagramColumns.querySelectorAll("[data-diagram-table]"), (card) => {
+      const { name } = diagram.tables[Number(card.dataset.diagramTable)];
+      const rect = card.getBoundingClientRect();
+      return [name, {
+        left: rect.left - stage.left,
+        right: rect.right - stage.left,
+        top: rect.top - stage.top,
+        bottom: rect.bottom - stage.top,
+      }];
+    }));
+    const pairs = new Set();
+    const paths = [];
+    for (const { source, target } of diagram.relationships) {
+      const from = cards.get(source);
+      const to = cards.get(target);
+      const pair = JSON.stringify([source, target]);
+      if (!from || !to || pairs.has(pair)) continue;
+      pairs.add(pair);
+      const y1 = from.top + 24;
+      const y2 = to.top + 24;
+      let path;
+      if (source === target) {
+        const x = from.right;
+        const bend = x + 31;
+        const end = Math.min(from.bottom - 5, from.top + 52);
+        path = `M ${x} ${y1} C ${bend} ${y1} ${bend} ${end} ${x} ${end}`;
+      } else if (from.right > to.left && to.right > from.left && (from.bottom <= to.top || to.bottom <= from.top)) {
+        const down = from.top < to.top;
+        const start = down ? from.bottom : from.top;
+        const end = down ? to.top : to.bottom;
+        const x1 = (from.left + from.right) / 2;
+        const x2 = (to.left + to.right) / 2;
+        const middle = (start + end) / 2;
+        path = `M ${x1} ${start} C ${x1} ${middle} ${x2} ${middle} ${x2} ${end}`;
+      } else {
+        const forwards = from.left < to.left;
+        const x1 = forwards ? from.right : from.left;
+        const x2 = forwards ? to.left : to.right;
+        const middle = (x1 + x2) / 2;
+        path = `M ${x1} ${y1} C ${middle} ${y1} ${middle} ${y2} ${x2} ${y2}`;
+      }
+      const active = source === diagram.selected || target === diagram.selected;
+      const marker = active ? "diagramArrowActive" : "diagramArrow";
+      paths.push(`<path class="diagram-link${active ? " active" : ""}" d="${path}" marker-end="url(#${marker})" />`);
+    }
+    elements.diagramLinks.innerHTML = paths.join("");
+  }
+
+  function moveDiagramCard(card, x, y, stage) {
+    const previous = diagramPositions.get(card) || { x: 0, y: 0 };
+    const rect = card.getBoundingClientRect();
+    const left = rect.left - stage.left - previous.x;
+    const top = rect.top - stage.top - previous.y;
+    const next = {
+      x: Math.max(6 - left, Math.min(x, stage.width - left - rect.width - 32)),
+      y: Math.max(6 - top, Math.min(y, stage.height - top - rect.height - 6)),
+    };
+    diagramPositions.set(card, next);
+    card.style.translate = `${next.x}px ${next.y}px`;
+  }
+
+  function bindDiagramDrag() {
+    const columns = elements.diagramColumns;
+    let frame = null;
+    columns.addEventListener("pointerdown", (event) => {
+      if (!event.isPrimary || event.button !== 0) return;
+      diagram.suppressClick = false;
+      const card = event.target.closest("[data-diagram-table]");
+      if (!card || !event.target.closest(".diagram-card-title")) return;
+      const stage = elements.diagramStage.getBoundingClientRect();
+      diagram.drag = {
+        card,
+        pointerId: event.pointerId,
+        startX: event.clientX - stage.left,
+        startY: event.clientY - stage.top,
+        origin: diagramPositions.get(card) || { x: 0, y: 0 },
+        active: false,
+      };
+      card.setPointerCapture(event.pointerId);
+    });
+    columns.addEventListener("pointermove", (event) => {
+      const drag = diagram.drag;
+      if (drag?.pointerId !== event.pointerId) return;
+      const stage = elements.diagramStage.getBoundingClientRect();
+      const dx = event.clientX - stage.left - drag.startX;
+      const dy = event.clientY - stage.top - drag.startY;
+      if (!drag.active && Math.hypot(dx, dy) < DIAGRAM_DRAG_THRESHOLD) return;
+      drag.active = true;
+      drag.card.classList.add("is-dragging");
+      moveDiagramCard(drag.card, drag.origin.x + dx, drag.origin.y + dy, stage);
+      if (frame === null) {
+        frame = global.requestAnimationFrame(() => {
+          frame = null;
+          drawDiagramLinks();
+        });
+      }
+    });
+    const finishDrag = (event) => {
+      const drag = diagram.drag;
+      if (!drag || (event.type !== "close" && drag.pointerId !== event.pointerId)) return;
+      drag.card.classList.remove("is-dragging");
+      diagram.suppressClick = drag.active && event.type === "pointerup";
+      diagram.drag = null;
+    };
+    columns.addEventListener("pointerup", finishDrag);
+    columns.addEventListener("pointercancel", finishDrag);
+    columns.addEventListener("lostpointercapture", finishDrag);
+    elements.schemaDiagram.addEventListener("close", finishDrag);
+  }
+
+  function renderDiagramPage() {
+    elements.diagramPreviewTitle.textContent = `Dữ liệu · ${diagram.selected}`;
+    let result;
+    try {
+      result = state.workspace.readTablePage(diagram.selected, diagram.offset, DIAGRAM_PAGE_SIZE + 1);
+    } catch (error) {
+      elements.diagramPageStatus.textContent = "Không đọc được dữ liệu";
+      elements.diagramPreview.innerHTML = `<p class="diagram-message">${escapeHtml(error.message || error)}</p>`;
+      elements.diagramPagination.hidden = true;
+      return;
+    }
+    const rows = result.values.slice(0, DIAGRAM_PAGE_SIZE);
+    const hasNext = result.values.length > rows.length;
+    elements.diagramPageStatus.textContent = rows.length ? `Dòng ${diagram.offset + 1}–${diagram.offset + rows.length}` : "Bảng trống";
+    elements.diagramPreview.innerHTML = renderResultTable(result.columns, rows);
+    elements.diagramPrevious.disabled = diagram.offset === 0;
+    elements.diagramNext.disabled = !hasNext;
+    elements.diagramPagination.hidden = elements.diagramPrevious.disabled && elements.diagramNext.disabled;
+  }
+
+  function selectDiagramTable(name) {
+    diagram.selected = name;
+    diagram.offset = 0;
+    elements.diagramColumns.querySelectorAll("[data-diagram-table]").forEach((card) => {
+      const table = diagram.tables[Number(card.dataset.diagramTable)];
+      card.setAttribute("aria-pressed", String(table.name === name));
+    });
+    const related = diagram.relationships.filter(({ source, target }) => source === name || target === name);
+    elements.diagramRelationships.innerHTML = related.length ? `<ul class="diagram-relation-list">${related.map((link) => `
+      <li>
+        <code>${escapeHtml(`${link.source} (${link.sourceColumns.join(", ")})`)}</code>
+        <span class="diagram-relation-arrow" aria-label="tham chiếu">→</span>
+        <code>${escapeHtml(`${link.target ?? link.referencedName} (${link.targetColumns.every((column) => column != null) ? link.targetColumns.join(", ") : "khóa chính"})`)}</code>
+        ${link.target === null ? '<small>Bảng tham chiếu chưa tồn tại</small>' : ""}
+      </li>`).join("")}</ul>` : '<p class="diagram-message">Bảng này chưa có quan hệ khóa ngoại.</p>';
+    renderDiagramPage();
+    drawDiagramLinks();
+  }
+
+  function openSchemaDiagram() {
+    diagram.tables = state.workspace.getSchema().filter((object) => object.type === "table");
+    diagram.relationships = getDiagramRelationships(diagram.tables);
+    diagram.selected = null;
+    diagram.suppressClick = false;
+    elements.diagramLinks.replaceChildren();
+    elements.diagramColumns.innerHTML = getDiagramColumns(diagram.tables, diagram.relationships).map((column) =>
+      `<div class="diagram-column">${column.map(({ table, index }) => renderDiagramCard(table, index)).join("")}</div>`).join("");
+    elements.diagramDatabaseName.textContent = state.workspace.currentName;
+    elements.diagramEmpty.hidden = Boolean(diagram.tables.length);
+    elements.diagramContent.hidden = !diagram.tables.length;
+    openDialog(elements.schemaDiagram);
+    elements.diagramViewport.scrollTop = 0;
+    elements.diagramViewport.scrollLeft = 0;
+    if (diagram.tables.length) selectDiagramTable(diagram.relationships[0]?.source ?? diagram.tables[0].name);
+  }
+
   function renderExecution(execution) {
     state.lastExecution = execution;
-    elements.resultPlaceholder.hidden = true;
+    elements.clearResultsButton.hidden = false;
     elements.resultOutput.hidden = false;
     const totalRows = execution.results.reduce((sum, result) => sum + result.values.length, 0);
     elements.resultMeta.textContent = `${execution.statements} lệnh · ${totalRows} dòng · ${execution.affectedRows} thay đổi · ${formatDuration(execution.durationMs)}`;
@@ -508,14 +772,7 @@
             </div>
             <button class="button button-ghost button-small" type="button" data-download-csv="${index}">Tải CSV</button>
           </header>
-          <div class="table-scroll" tabindex="0">
-            <table class="result-table">
-              <thead><tr>${result.columns.map((column) => `<th scope="col">${escapeHtml(column)}</th>`).join("")}</tr></thead>
-              <tbody>
-                ${displayedRows.map((row) => `<tr>${row.map((value) => `<td>${renderValue(value)}</td>`).join("")}</tr>`).join("")}
-              </tbody>
-            </table>
-          </div>
+          ${renderResultTable(result.columns, displayedRows)}
           ${result.values.length > displayedRows.length ? `<div class="result-truncated">Đang hiển thị ${displayedRows.length}/${result.values.length} dòng. Tải CSV để xem đầy đủ.</div>` : ""}
           <details class="executed-sql"><summary>SQL đã thực thi</summary><pre><code>${escapeHtml(result.sql)}</code></pre></details>
         </article>`;
@@ -562,7 +819,7 @@
   function renderExecutionError(error, sql) {
     state.lastExecution = null;
     const execution = error.execution || {};
-    elements.resultPlaceholder.hidden = true;
+    elements.clearResultsButton.hidden = false;
     elements.resultOutput.hidden = false;
     elements.resultMeta.textContent = `SQLite báo lỗi · ${formatDuration(execution.durationMs)}`;
     const hint = getSqlErrorHint(error.message || String(error));
@@ -585,7 +842,7 @@
     state.lastExecution = null;
     elements.resultOutput.innerHTML = "";
     elements.resultOutput.hidden = true;
-    elements.resultPlaceholder.hidden = false;
+    elements.clearResultsButton.hidden = true;
     elements.resultMeta.textContent = "Chưa chạy câu lệnh";
   }
 
@@ -809,6 +1066,37 @@
 
     elements.explorerToggleButton.addEventListener("click", () => setExplorerOpen(elements.databaseExplorer.hidden));
     elements.collapseExplorerButton.addEventListener("click", () => setExplorerOpen(false));
+    elements.schemaDiagramButton.addEventListener("click", openSchemaDiagram);
+    bindDiagramDrag();
+    elements.diagramColumns.addEventListener("click", (event) => {
+      if (event.detail && diagram.suppressClick) {
+        diagram.suppressClick = false;
+        return;
+      }
+      const card = event.target.closest("[data-diagram-table]");
+      if (card) selectDiagramTable(diagram.tables[Number(card.dataset.diagramTable)].name);
+    });
+    elements.diagramPrevious.addEventListener("click", () => {
+      diagram.offset -= DIAGRAM_PAGE_SIZE;
+      renderDiagramPage();
+      if (elements.diagramPrevious.disabled) elements.diagramNext.focus();
+    });
+    elements.diagramNext.addEventListener("click", () => {
+      diagram.offset += DIAGRAM_PAGE_SIZE;
+      renderDiagramPage();
+      if (elements.diagramNext.disabled) elements.diagramPrevious.focus();
+    });
+    if (typeof global.ResizeObserver === "function") {
+      new global.ResizeObserver(() => {
+        if (!elements.schemaDiagram.open) return;
+        const stage = elements.diagramStage.getBoundingClientRect();
+        elements.diagramColumns.querySelectorAll("[data-diagram-table]").forEach((card) => {
+          const position = diagramPositions.get(card);
+          if (position) moveDiagramCard(card, position.x, position.y, stage);
+        });
+        drawDiagramLinks();
+      }).observe(elements.diagramStage);
+    }
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && !elements.databaseExplorer.hidden && !document.querySelector("dialog[open]")) {
         setExplorerOpen(false);
@@ -907,7 +1195,10 @@
       showToast("Đã xóa lịch sử của database này.", "success");
     });
 
-    elements.clearResultsButton.addEventListener("click", clearResults);
+    elements.clearResultsButton.addEventListener("click", () => {
+      clearResults();
+      elements.resultsTitle.focus();
+    });
     elements.resultOutput.addEventListener("click", (event) => {
       const button = event.target.closest("[data-download-csv]");
       if (button) downloadCsv(Number(button.dataset.downloadCsv));

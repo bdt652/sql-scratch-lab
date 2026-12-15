@@ -428,9 +428,9 @@
                 draggable="true"
                 data-palette-type="${type}"
                 aria-label="Thêm khối ${block.keyword}: ${block.help}"
+                title="${escapeHtml(block.help)}"
               >
                 <strong>${block.keyword}</strong>
-                <small>${block.help}</small>
                 <span class="palette-drag-icon" aria-hidden="true">⠿</span>
               </button>
             `).join("")}
@@ -1280,8 +1280,8 @@
         const highlighted = escapeHtml(state.sql).replace(SQL_KEYWORDS, '<span class="sql-keyword">$1</span>');
         this.elements.preview.innerHTML = `<code>${highlighted}</code>`;
       }
-      this.elements.validation.className = `validation-message ${state.valid ? "valid" : this.blocks.length ? "invalid" : "neutral"}`;
-      this.elements.validation.innerHTML = `<span aria-hidden="true">${state.valid ? "✓" : this.blocks.length ? "!" : "○"}</span><p>${escapeHtml(state.message)}</p>`;
+      this.elements.validation.textContent = this.blocks.length && !state.valid ? state.message : "";
+      this.elements.copy.disabled = !state.sql;
       this.elements.run.disabled = !state.valid;
       this.elements.send.disabled = !state.valid;
     }
