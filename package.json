@@ -1,0 +1,10 @@
+{
+  "name": "sql-scratch-lab",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}

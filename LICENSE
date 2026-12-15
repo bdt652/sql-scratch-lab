@@ -1,0 +1,17 @@
+SQLite Scratch Lab
+Copyright (c) 2026 bdt652. Bảo lưu mọi quyền đối với phần nội dung do dự án tạo.
+
+Bạn có thể sử dụng ứng dụng miễn phí để học tập, thực hành và giảng dạy, gồm việc
+sử dụng trong lớp học và chia sẻ liên kết đến trang chính thức.
+
+Việc sao chép để đăng lại, phân phối bản gốc hoặc bản sửa đổi, cung cấp lại ứng
+dụng trên một website khác hoặc bán phần mã và nội dung do dự án tạo cần có sự
+cho phép bằng văn bản của chủ sở hữu quyền, trừ trường hợp pháp luật hoặc giấy
+phép hợp lệ khác cho phép.
+
+Điều khoản này không làm thay đổi quyền của bạn đối với dữ liệu, câu lệnh SQL
+hoặc tệp do bạn tạo và xuất từ ứng dụng. Các thành phần bên thứ ba tiếp tục được
+phân phối theo giấy phép của chúng. Xem vendor/sql.js-LICENSE.txt để đọc thông
+báo giấy phép của sql.js và các thành phần đi kèm.
+
+Trang chính thức: https://bdt652.github.io/sql-scratch-lab/

@@ -67,7 +67,20 @@ sql-scratch-lab/
 
 ## Triển khai
 
-Workflow GitHub Actions tự động triển khai toàn bộ website lên GitHub Pages mỗi khi nhánh `main` có thay đổi.
+Workflow GitHub Actions tạo bản rút gọn và chỉ triển khai nội dung trong `dist/` lên GitHub Pages mỗi khi nhánh `main` có thay đổi. Bản triển khai không kèm source map hoặc thư mục của repo.
+
+Để tạo bản triển khai cục bộ, dùng Node.js 22 trở lên:
+
+```bash
+npm ci
+npm run build
+```
+
+Phục vụ thư mục `dist/` qua HTTP để xem bản đã đóng gói.
+
+## Điều khoản sử dụng
+
+Bạn có thể dùng ứng dụng miễn phí để học tập và giảng dạy, đồng thời chia sẻ liên kết chính thức. Xem [điều khoản sử dụng](LICENSE) để biết phạm vi sử dụng lại mã và nội dung của dự án.
 
 ## Thư viện
 
