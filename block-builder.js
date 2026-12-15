@@ -204,6 +204,7 @@
       this.onRun = options.onRun || (() => {});
       this.onSendToEditor = options.onSendToEditor || (() => {});
       this.onToast = options.onToast || (() => {});
+      this.onPreviewChange = options.onPreviewChange;
       this.blocks = [];
       this.schema = [];
       this.databaseName = "";
@@ -689,7 +690,7 @@
       this.blocks.splice(Math.max(0, Math.min(index, this.blocks.length)), 0, block);
       this.normalizeForSchema();
       this.save();
-      this.render();
+      this.render(block.id);
     }
 
     removeBlock(id) {
@@ -699,7 +700,7 @@
       if (removed?.type === "from") this.blocks = this.blocks.filter((block) => block.type !== "join");
       this.normalizeForSchema();
       this.save();
-      this.render();
+      this.render(removed?.id);
     }
 
     moveBlock(id, targetIndex) {
@@ -709,7 +710,7 @@
       this.blocks.splice(Math.max(0, Math.min(targetIndex, this.blocks.length)), 0, block);
       this.normalizeForSchema();
       this.save();
-      this.render();
+      this.render(id);
     }
 
     addTableColumn(blockId) {
@@ -717,7 +718,7 @@
       if (!block) return;
       block.values.columns.push(this.createColumn({ name: `cot_${block.values.columns.length + 1}`, type: "TEXT", notNull: false, primaryKey: false }));
       this.save();
-      this.render();
+      this.render(blockId);
     }
 
     removeTableColumn(blockId, columnId) {
@@ -729,7 +730,7 @@
       block.values.columns = block.values.columns.filter((column) => column.id !== columnId);
       this.normalizeForSchema();
       this.save();
-      this.render();
+      this.render(blockId);
     }
 
     addValueField(blockId) {
@@ -739,7 +740,7 @@
       const nextColumn = this.getColumnsForTable(block.values.table).find((column) => !used.has(column)) || "";
       block.values.fields.push(this.createValueField({ column: nextColumn }));
       this.save();
-      this.render();
+      this.render(blockId);
     }
 
     removeValueField(blockId, valueId) {
@@ -750,7 +751,7 @@
       }
       block.values.fields = block.values.fields.filter((field) => field.id !== valueId);
       this.save();
-      this.render();
+      this.render(blockId);
     }
 
     updateValue(id, control, shouldRender = true) {
@@ -776,8 +777,8 @@
         this.normalizeForSchema();
       }
       this.save();
-      if (shouldRender) this.render();
-      else this.renderSqlState();
+      if (shouldRender) this.render(id);
+      else this.renderSqlState(id);
     }
 
     updateColumnValue(blockId, control, shouldRender = true) {
@@ -796,8 +797,8 @@
       }
       if (shouldRender && ["name", "foreignKey", "refTable"].includes(field)) this.normalizeForSchema();
       this.save();
-      if (shouldRender) this.render();
-      else this.renderSqlState();
+      if (shouldRender) this.render(blockId);
+      else this.renderSqlState(blockId);
     }
 
     updateInsertValue(blockId, control, shouldRender = true) {
@@ -807,8 +808,8 @@
       if (!field) return;
       field[control.dataset.valueField] = control.value;
       this.save();
-      if (shouldRender) this.render();
-      else this.renderSqlState();
+      if (shouldRender) this.render(blockId);
+      else this.renderSqlState(blockId);
     }
 
     normalizeForSchema() {
@@ -891,11 +892,11 @@
       });
     }
 
-    render() {
+    render(changedBlockId) {
       this.elements.emptyWorkspace.hidden = this.blocks.length > 0;
       this.elements.blockCount.textContent = `${this.blocks.length} khối`;
       this.elements.workspaceBlocks.innerHTML = this.blocks.map((block) => this.renderBlock(block)).join("");
-      this.renderSqlState();
+      this.renderSqlState(changedBlockId);
     }
 
     renderBlock(block) {
@@ -1148,12 +1149,12 @@
       return "";
     }
 
-    validateQuery() {
-      const queryBlocks = this.blocks.filter((block) => QUERY_TYPES.has(block.type));
+    validateQuery(blocks = this.blocks) {
+      const queryBlocks = blocks.filter((block) => QUERY_TYPES.has(block.type));
       if (!queryBlocks.length) return "";
-      const firstIndex = this.blocks.findIndex((block) => QUERY_TYPES.has(block.type));
-      const lastIndex = this.blocks.length - 1 - [...this.blocks].reverse().findIndex((block) => QUERY_TYPES.has(block.type));
-      if (this.blocks.slice(firstIndex, lastIndex + 1).some((block) => !QUERY_TYPES.has(block.type))) {
+      const firstIndex = blocks.indexOf(queryBlocks[0]);
+      const lastIndex = blocks.lastIndexOf(queryBlocks.at(-1));
+      if (lastIndex - firstIndex + 1 !== queryBlocks.length) {
         return "Các khối của một truy vấn phải nằm liền nhau; hãy đưa DDL/DML ra trước hoặc sau truy vấn.";
       }
       if (queryBlocks[0]?.type !== "select") return "Truy vấn cần bắt đầu bằng SELECT.";
@@ -1165,7 +1166,8 @@
         }
       }
       const whereIndex = queryBlocks.findIndex((block) => block.type === "where");
-      if (queryBlocks.some((block) => ["and", "or"].includes(block.type)) && whereIndex < 0) return "AND/OR chỉ dùng sau WHERE.";
+      const connectorIndex = queryBlocks.findIndex((block) => ["and", "or"].includes(block.type));
+      if (connectorIndex >= 0 && (whereIndex < 0 || connectorIndex < whereIndex)) return "AND/OR chỉ dùng sau WHERE.";
       if (!queryBlocks.find((block) => block.type === "from")?.values?.table) return "FROM chưa chọn bảng dữ liệu.";
       const badJoin = queryBlocks.find((block) => block.type === "join" && (!block.values.table || !block.values.leftTable || !block.values.leftColumn || !block.values.rightColumn));
       if (badJoin) return "INNER JOIN cần đủ hai bảng và hai cột liên kết.";
@@ -1190,6 +1192,10 @@
       const queryMessage = this.validateQuery();
       if (queryMessage) return { sql: this.composeSql(), valid: false, message: queryMessage };
       return { sql: this.composeSql(), valid: true, message: "Tệp lệnh hợp lệ và sẵn sàng chạy bằng SQLite." };
+    }
+
+    composeMutationWhere(values) {
+      return `WHERE ${quoteIdentifier(values.whereColumn)} ${values.operator} ${formatLiteral(values.whereValue, values.operator)}`;
     }
 
     composeStandalone(block) {
@@ -1223,20 +1229,20 @@
         return `INSERT INTO ${quoteIdentifier(values.table)} (${columns.join(", ")})\nVALUES (${literals.join(", ")});`;
       }
       if (block.type === "update") {
-        return `UPDATE ${quoteIdentifier(values.table)}\nSET ${quoteIdentifier(values.setColumn)} = ${formatLiteral(values.setValue)}\nWHERE ${quoteIdentifier(values.whereColumn)} ${values.operator} ${formatLiteral(values.whereValue, values.operator)};`;
+        return `UPDATE ${quoteIdentifier(values.table)}\nSET ${quoteIdentifier(values.setColumn)} = ${formatLiteral(values.setValue)}\n${this.composeMutationWhere(values)};`;
       }
       if (block.type === "delete") {
-        return `DELETE FROM ${quoteIdentifier(values.table)}\nWHERE ${quoteIdentifier(values.whereColumn)} ${values.operator} ${formatLiteral(values.whereValue, values.operator)};`;
+        return `DELETE FROM ${quoteIdentifier(values.table)}\n${this.composeMutationWhere(values)};`;
       }
       return "";
     }
 
-    composeQuery(blocks) {
+    composeQuery(blocks, previewColumns) {
       const lines = [];
       blocks.forEach((block) => {
         const values = block.values;
         if (block.type === "select") {
-          const columns = (values.columns || ["*"]).map(quoteQualifiedIdentifier).join(", ");
+          const columns = (previewColumns ?? values.columns ?? ["*"]).map(quoteQualifiedIdentifier).join(", ");
           lines.push(`SELECT${values.distinct ? " DISTINCT" : ""} ${columns || "*"}`);
         }
         if (block.type === "from") lines.push(`FROM ${quoteIdentifier(values.table)}`);
@@ -1272,7 +1278,82 @@
       return statements.filter(Boolean).join("\n\n");
     }
 
-    renderSqlState() {
+    getPreviewSteps() {
+      let query = [];
+      const queryTables = this.getQueryTables();
+      const availableColumns = new Map();
+      if (queryTables.length) {
+        for (const table of this.getSelectableObjects()) {
+          if (!queryTables.includes(table.name)) continue;
+          for (const { name: column } of table.columns) {
+            const choice = queryTables.length === 1 ? column : `${table.name}.${column}`;
+            availableColumns.set(choice, { table: table.name, column });
+          }
+        }
+      }
+      const matchingTables = [...queryTables].sort((left, right) => right.length - left.length);
+      return this.blocks.map((block, index) => {
+        const { id, type, values } = block;
+        const step = { id, label: BLOCKS[type].keyword, type, sql: "" };
+        if (QUERY_TYPES.has(type)) {
+          step.queryStep = true;
+          query.push(block);
+          const next = this.blocks[index + 1];
+          const prefix = type === "select" && next?.type === "from" ? [...query, next] : query;
+          const error = this.validateQuery(prefix);
+          if (error) {
+            step.error = type === "select" && prefix.length === 1 ? "Thêm khối FROM ngay sau SELECT để xem dữ liệu." : error;
+            return step;
+          }
+
+          const joins = prefix.filter(({ type }) => type === "join").map(({ values }) => ({
+            source: values.leftTable,
+            target: values.table,
+            sourceColumns: [values.leftColumn],
+            targetColumns: [values.rightColumn],
+          }));
+          const tables = [prefix[1].values.table, ...joins.map(({ target }) => target)];
+          const projection = (prefix[0].values.columns || ["*"]).map((choice) => {
+            if (choice === "*") return { choice };
+            const known = availableColumns.get(choice);
+            if (known) return { choice, ...known };
+            const table = matchingTables.find((name) => choice.startsWith(`${name}.`));
+            if (table) return { choice, table, column: choice.slice(table.length + 1) };
+            return { choice, table: tables[0], column: choice };
+          }).filter(({ table }) => !table || tables.includes(table));
+          step.sql = this.composeQuery(prefix, projection.map(({ choice }) => choice));
+          step.query = {
+            tables,
+            selectedColumns: projection.filter(({ table }) => table).map(({ table, column }) => ({ table, column })),
+            allColumns: !projection.length || projection.some(({ choice }) => choice === "*"),
+            joins,
+          };
+          return step;
+        }
+
+        query = [];
+        step.sql = this.composeStandalone(block);
+        const error = type === "create-database" && index > 0
+          ? "CREATE DATABASE phải là khối đầu tiên để các lệnh sau chạy trong database mới."
+          : this.validateStandalone(block);
+        if (error) step.error = error;
+        if (type === "create-database") step.databaseName = String(values.name || "").trim();
+        if (type === "create-table") {
+          step.tableAfter = String(values.tableName || "").trim();
+          step.tableBefore = step.tableAfter;
+        }
+        if (["alter-table", "insert", "update", "delete"].includes(type)) {
+          step.tableBefore = String(values.table || "").trim();
+          step.tableAfter = type === "alter-table" && values.action === "rename-table"
+            ? String(values.newTable || "").trim()
+            : step.tableBefore;
+        }
+        if (type === "update" || type === "delete") step.whereSql = this.composeMutationWhere(values);
+        return step;
+      });
+    }
+
+    renderSqlState(changedBlockId) {
       const state = this.buildSql();
       if (!state.sql) {
         this.elements.preview.innerHTML = '<code><span class="sql-comment">-- Thêm khối để bắt đầu</span></code>';
@@ -1284,6 +1365,7 @@
       this.elements.copy.disabled = !state.sql;
       this.elements.run.disabled = !state.valid;
       this.elements.send.disabled = !state.valid;
+      if (this.onPreviewChange) this.onPreviewChange(this.getPreviewSteps(), changedBlockId);
     }
 
     save() {

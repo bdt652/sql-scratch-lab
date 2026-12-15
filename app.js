@@ -11,6 +11,8 @@
   const diagramPositions = new WeakMap();
   const elements = {};
   const diagram = { tables: [], relationships: [], selected: null, offset: 0, drag: null, suppressClick: false };
+  const blockImpact = { steps: [], selected: null, preview: null, error: "", timer: null, revision: 0, database: null, refreshing: false };
+  let blockGraph;
   const state = {
     workspace: null,
     builder: null,
@@ -41,6 +43,9 @@
     "schemaDiagramButton", "schemaDiagram", "diagramDatabaseName", "diagramEmpty", "diagramContent",
     "diagramViewport", "diagramStage", "diagramColumns", "diagramLinks", "diagramPreviewTitle",
     "diagramPageStatus", "diagramPreview", "diagramPagination", "diagramPrevious", "diagramNext", "diagramRelationships",
+    "blockImpactStep", "blockImpactBadge", "blockImpactNotice", "blockImpactStatus", "blockImpactContent", "blockImpactDetails", "runBlockButton",
+    "blockDiagramViewport", "blockDiagramLegend", "blockDiagramStage", "blockDiagramColumns", "blockDiagramLinks", "blockDiagramRelations",
+    "blockDiagramReadout", "blockDiagramDataTitle", "blockDiagramResultButton", "blockDiagramData",
   ];
 
   function cacheElements() {
@@ -138,6 +143,7 @@
   function setBusy(busy) {
     state.busy = busy;
     elements.runEditorButton.disabled = busy;
+    if (state.builder) elements.runBlockButton.disabled = busy || !state.builder.buildSql().valid;
     elements.runEditorButton.classList.toggle("is-running", busy);
     elements.databaseSelect.disabled = busy;
     elements.schemaDiagramButton.disabled = busy;
@@ -469,8 +475,13 @@
     renderSchema();
     applySchemaSearch();
     if (state.builder) {
-      if (options.newDatabase) state.builder.setDatabase(state.workspace.currentName, state.schema, { preserveBlocks: options.preserveBlocks });
-      else state.builder.updateSchema(state.schema);
+      blockImpact.refreshing = options.impactRevision === blockImpact.revision;
+      try {
+        if (options.newDatabase) state.builder.setDatabase(state.workspace.currentName, state.schema, { preserveBlocks: options.preserveBlocks });
+        else state.builder.updateSchema(state.schema);
+      } finally {
+        blockImpact.refreshing = false;
+      }
     }
     const status = state.workspace.getStatus();
     const tables = getObjects("table").length;
@@ -507,9 +518,148 @@
       </div>`;
   }
 
+  function renderImpactSchema(table, heading, other, change) {
+    if (!table) return "";
+    const fields = new Set(other?.columns.map((column) => column.name));
+    return `
+      <section class="impact-card">
+        <h3>${escapeHtml(heading)} <code>${escapeHtml(table.name)}</code></h3>
+        <ul class="impact-fields">
+          ${table.columns.map((column) => `
+            <li${change && !fields.has(column.name) ? ` class="impact-${change}"` : ""}>
+              <code>${escapeHtml(column.name)}</code>
+              <span class="impact-field-type">${escapeHtml(column.type)}</span>
+              ${column.primaryKey ? '<abbr class="diagram-key diagram-key-primary" title="Khóa chính">PK</abbr>' : ""}
+              ${column.foreignKeys.length ? '<abbr class="diagram-key diagram-key-foreign" title="Khóa ngoại">FK</abbr>' : ""}
+              ${column.foreignKeys.map((key) => `<small>→ <code>${escapeHtml(key.table)}${key.to ? `.${escapeHtml(key.to)}` : ""}</code></small>`).join("")}
+            </li>`).join("")}
+        </ul>
+      </section>`;
+  }
+
+  function renderImpactRows(heading, data, tone = "") {
+    if (!data) return "";
+    const columns = data.columns.map((column) => typeof column === "string" ? column : column.name);
+    let count = `${data.values.length} dòng`;
+    if (data.hasMore) count = data.totalRows ? `${data.values.length}/${data.totalRows} dòng` : `${data.values.length} dòng đầu`;
+    return `
+      <section class="impact-card${tone ? ` impact-${tone}` : ""}">
+        <h3>${escapeHtml(heading)} <small>${count}</small></h3>
+        ${renderResultTable(columns, data.values)}
+      </section>`;
+  }
+
+  function renderBlockImpact() {
+    const index = blockImpact.steps.findIndex((step) => step.id === blockImpact.selected);
+    const step = blockImpact.steps[index];
+    const detail = blockImpact.preview?.steps[index];
+    if (detail) renderBlockDiagram(index, detail);
+    else hideBlockDiagram();
+    elements.blockImpactContent.innerHTML = "";
+    elements.blockImpactDetails.hidden = true;
+    const status = elements.blockImpactStatus;
+    status.classList.toggle("is-error", Boolean(blockImpact.error) || detail?.status === "error");
+    if (!step || !detail) {
+      status.textContent = blockImpact.error || (step ? "Đang cập nhật…" : "Thêm khối để xem bảng và quan hệ.");
+      return;
+    }
+    if (detail.status !== "ok") {
+      status.textContent = detail.error || "Hoàn thiện khối phía trước để xem bước này.";
+      return;
+    }
+
+    const { before, after, result, changes, databaseTables } = detail;
+    let message = "";
+    let content = "";
+    switch (step.type) {
+      case "create-database":
+        message = `Cơ sở dữ liệu ${step.databaseName} có ${databaseTables.length} bảng.`;
+        if (databaseTables.length) {
+          content = `<ul class="impact-database-tables">${databaseTables.map((name) => `<li><code>${escapeHtml(name)}</code></li>`).join("")}</ul>`;
+        }
+        break;
+      case "create-table":
+        message = `Bảng ${after?.name || step.tableAfter} có ${after?.columns.length || 0} cột.`;
+        content = renderImpactSchema(after, "", before, "added") + renderImpactRows("Dữ liệu trong bảng", after);
+        break;
+      case "alter-table":
+        content = renderImpactSchema(before, "Trước", after, "removed") + renderImpactSchema(after, "Sau", before, "added")
+          + renderImpactRows("Dữ liệu sau thay đổi", after);
+        break;
+      case "insert":
+      case "update":
+      case "delete":
+        message = changes ? `SQLite ghi nhận ${changes} dòng thay đổi.` : "Không có dòng nào thay đổi.";
+        if (step.type === "insert") content = renderImpactRows("Dòng được thêm", result, "added");
+        if (step.type === "update") {
+          content = renderImpactRows("Trước khi sửa", before, "removed") + renderImpactRows("Sau khi sửa", result, "added");
+        }
+        if (step.type === "delete") content = renderImpactRows("Dòng được xóa", result || before, "removed");
+        content += renderImpactRows("Dữ liệu trong bảng sau lệnh", after);
+        break;
+      default: {
+        const prior = blockImpact.preview.steps[index - 1]?.result;
+        const canCompare = !["select", "from"].includes(step.type) && prior;
+        if (canCompare) content = renderImpactRows("Trước khối này", prior);
+        content += renderImpactRows(canCompare ? "Sau khối này" : "Kết quả", result, "added");
+        break;
+      }
+    }
+    status.textContent = message;
+    elements.blockImpactContent.innerHTML = content;
+    elements.blockImpactDetails.hidden = !content;
+  }
+
+  async function loadBlockImpact(steps, revision) {
+    try {
+      const preview = await state.workspace.previewBlockSteps(steps);
+      if (revision !== blockImpact.revision) return;
+      blockImpact.preview = preview;
+      elements.blockImpactNotice.textContent = preview.snapshotWarning || "";
+      elements.blockImpactNotice.hidden = !preview.snapshotWarning;
+    } catch (error) {
+      if (revision !== blockImpact.revision) return;
+      blockImpact.error = `Không thể xem trước: ${error.message || error}`;
+    }
+    renderBlockImpact();
+  }
+
+  function queueBlockImpact(steps, editedId) {
+    if (state.busy) elements.runBlockButton.disabled = true;
+    if (blockImpact.refreshing) return;
+    global.clearTimeout(blockImpact.timer);
+    const revision = ++blockImpact.revision;
+    const database = state.workspace.currentName;
+    const previous = database === blockImpact.database ? blockImpact.steps : [];
+    const previousById = new Map(previous.map((step) => [step.id, step]));
+    const latest = steps.findLast((step) => !previousById.has(step.id))
+      || steps.find((step) => JSON.stringify(step) !== JSON.stringify(previousById.get(step.id)))
+      || steps.find((step, index) => step.id !== previous[index]?.id);
+    const selected = editedId ?? latest?.id ?? blockImpact.selected;
+    blockImpact.selected = steps.some((step) => step.id === selected) ? selected : steps.at(-1)?.id;
+    blockImpact.database = database;
+    blockImpact.steps = steps;
+    blockImpact.preview = null;
+    blockImpact.error = "";
+    elements.blockImpactBadge.textContent = "Mô phỏng";
+    elements.blockImpactBadge.title = "Chỉ áp dụng vào cơ sở dữ liệu khi bấm Chạy SQL";
+    const picker = elements.blockImpactStep;
+    picker.hidden = !steps.length;
+    picker.innerHTML = steps.map((step, index) => `<option value="${escapeHtml(step.id)}">${index + 1}. ${escapeHtml(step.label)}</option>`).join("");
+    picker.value = blockImpact.selected ?? "";
+    elements.blockImpactNotice.hidden = true;
+    renderBlockImpact();
+    if (!steps.length) return;
+
+    blockImpact.timer = global.setTimeout(() => loadBlockImpact(steps, revision), 120);
+  }
+
+  function foldSqliteName(name) {
+    return name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+  }
+
   function getDiagramRelationships(tables) {
-    const foldName = (name) => name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
-    const byName = new Map(tables.map((table) => [foldName(table.name), table]));
+    const byName = new Map(tables.map((table) => [foldSqliteName(table.name), table]));
     return tables.flatMap((table) => {
       const groups = new Map();
       table.foreignKeys.forEach((key) => {
@@ -519,7 +669,7 @@
       return Array.from(groups.values(), (keys) => {
         keys.sort((left, right) => left.sequence - right.sequence);
         const referencedName = keys[0].table;
-        const target = byName.get(foldName(referencedName));
+        const target = byName.get(foldSqliteName(referencedName));
         const targetKey = new Map(target?.columns.filter((column) => column.primaryKey)
           .map((column) => [column.primaryKeyPosition, column.name]));
         return {
@@ -573,24 +723,31 @@
       <button class="diagram-card" type="button" draggable="false" data-diagram-table="${index}" aria-pressed="false" aria-label="Xem bảng ${escapeHtml(table.name)}">
         <span class="diagram-card-title">${escapeHtml(table.name)}</span>
         <span class="diagram-fields">
-          ${visible.map((column) => `
-            <span class="diagram-field" title="${escapeHtml(column.name)}">
-              <span class="diagram-field-name">${escapeHtml(column.name)}</span>
-              ${column.primaryKey ? '<abbr class="diagram-key diagram-key-primary" title="Khóa chính">PK</abbr>' : ""}
-              ${foreign.has(column.name) ? '<abbr class="diagram-key diagram-key-foreign" title="Khóa ngoại">FK</abbr>' : ""}
-            </span>`).join("")}
+          ${visible.map((column) => renderDiagramField(column, foreign.has(column.name))).join("")}
           ${remaining ? `<span class="diagram-field-count">+${remaining} cột</span>` : ""}
         </span>
       </button>`;
   }
 
-  function drawDiagramLinks() {
-    if (!elements.schemaDiagram.open || !diagram.relationships.length) return;
-    const stage = elements.diagramStage.getBoundingClientRect();
-    const cards = new Map(Array.from(elements.diagramColumns.querySelectorAll("[data-diagram-table]"), (card) => {
-      const { name } = diagram.tables[Number(card.dataset.diagramTable)];
+  function renderDiagramField(column, foreign, output = false, joined = false, showSchemaKeys = true) {
+    return `
+      <span class="diagram-field${output ? " is-output" : ""}${joined ? " is-join-key" : ""}" title="${escapeHtml(column.name)}" data-diagram-field="${escapeHtml(column.name)}">
+        <span class="diagram-field-name">${escapeHtml(column.name)}</span>
+        ${showSchemaKeys && column.primaryKey ? '<abbr class="diagram-key diagram-key-primary" title="Khóa chính">PK</abbr>' : ""}
+        ${showSchemaKeys && foreign ? '<abbr class="diagram-key diagram-key-foreign" title="Khóa ngoại">FK</abbr>' : ""}
+        ${output ? '<span class="block-graph-key block-graph-output">Lấy</span>' : ""}
+        ${joined ? '<span class="block-graph-key block-graph-join">Nối</span>' : ""}
+      </span>`;
+  }
+
+  function renderDiagramPaths(stageElement, columns, tables, relationships, markers, selected) {
+    if (!relationships.length) return "";
+    const stage = stageElement.getBoundingClientRect();
+    const cards = new Map(Array.from(columns.querySelectorAll("[data-diagram-table]"), (card) => {
+      const { name } = tables[Number(card.dataset.diagramTable)];
       const rect = card.getBoundingClientRect();
       return [name, {
+        card,
         left: rect.left - stage.left,
         right: rect.right - stage.left,
         top: rect.top - stage.top,
@@ -599,14 +756,21 @@
     }));
     const pairs = new Set();
     const paths = [];
-    for (const { source, target } of diagram.relationships) {
+    for (const { source, target, join, sourceColumns, targetColumns } of relationships) {
       const from = cards.get(source);
       const to = cards.get(target);
       const pair = JSON.stringify([source, target]);
       if (!from || !to || pairs.has(pair)) continue;
       pairs.add(pair);
-      const y1 = from.top + 24;
-      const y2 = to.top + 24;
+      const getY = (position, column) => {
+        if (!join) return position.top + 24;
+        const field = Array.from(position.card.querySelectorAll("[data-diagram-field]"))
+          .find((row) => row.dataset.diagramField === column);
+        const rect = field?.getBoundingClientRect();
+        return rect ? rect.top - stage.top + rect.height / 2 : position.top + 24;
+      };
+      const y1 = getY(from, sourceColumns[0]);
+      const y2 = getY(to, targetColumns[0]);
       let path;
       if (source === target) {
         const x = from.right;
@@ -628,11 +792,146 @@
         const middle = (x1 + x2) / 2;
         path = `M ${x1} ${y1} C ${middle} ${y1} ${middle} ${y2} ${x2} ${y2}`;
       }
-      const active = source === diagram.selected || target === diagram.selected;
-      const marker = active ? "diagramArrowActive" : "diagramArrow";
-      paths.push(`<path class="diagram-link${active ? " active" : ""}" d="${path}" marker-end="url(#${marker})" />`);
+      const active = source === selected || target === selected;
+      const marker = join ? "" : ` marker-end="url(#${active ? markers.active : markers.normal})"`;
+      paths.push(`<path class="diagram-link${active ? " active" : ""}${join ? " is-query-join" : ""}" d="${path}"${marker} />`);
     }
-    elements.diagramLinks.innerHTML = paths.join("");
+    return paths.join("");
+  }
+
+  function drawDiagramLinks() {
+    if (!elements.schemaDiagram.open) return;
+    elements.diagramLinks.innerHTML = renderDiagramPaths(elements.diagramStage, elements.diagramColumns,
+      diagram.tables, diagram.relationships, { normal: "diagramArrow", active: "diagramArrowActive" }, diagram.selected);
+  }
+
+  function drawBlockDiagramLinks() {
+    if (!blockGraph) return;
+    elements.blockDiagramLinks.innerHTML = renderDiagramPaths(elements.blockDiagramStage, elements.blockDiagramColumns,
+      blockGraph.tables, blockGraph.relationships, { normal: "blockGraphArrow", active: "blockGraphArrow" }, blockGraph.selected);
+  }
+
+  function hideBlockDiagram() {
+    blockGraph = null;
+    elements.blockDiagramViewport.hidden = true;
+    elements.blockDiagramLegend.hidden = true;
+    elements.blockDiagramReadout.hidden = true;
+    elements.blockDiagramColumns.replaceChildren();
+    elements.blockDiagramLinks.replaceChildren();
+  }
+
+  function getBlockDiagramTables(index, detail) {
+    const names = new Set();
+    for (let i = 0; i <= index; i += 1) {
+      const step = blockImpact.steps[i];
+      const result = blockImpact.preview.steps[i];
+      if (result?.status !== "ok") continue;
+      if (step.type === "create-database") {
+        names.clear();
+        result.databaseTables.forEach((name) => names.add(foldSqliteName(name)));
+      }
+      if (step.tableBefore && step.tableAfter && step.tableBefore !== step.tableAfter) names.delete(foldSqliteName(step.tableBefore));
+      if (step.tableAfter) names.add(foldSqliteName(result.after?.name || step.tableAfter));
+    }
+    if (blockImpact.steps[index].tableBefore && detail.status !== "ok") {
+      names.add(foldSqliteName(blockImpact.steps[index].tableBefore));
+    }
+    return names;
+  }
+
+  function renderBlockDiagramCard(table, index, query, relationships, createdTable) {
+    const foreign = new Set(table.foreignKeys.map((key) => key.from));
+    const selected = new Set(query?.selectedColumns.filter(({ table: name }) => name === table.name).map(({ column }) => column));
+    const joined = new Set(relationships.filter((link) => link.join).flatMap((link) => [
+      ...(link.source === table.name ? link.sourceColumns : []),
+      ...(link.target === table.name ? link.targetColumns : []),
+    ]));
+    const keyColumns = table.columns.filter((column) => selected.has(column.name) || joined.has(column.name));
+    const otherColumns = table.columns.filter((column) => !selected.has(column.name) && !joined.has(column.name));
+    otherColumns.sort((left, right) => Number(right.primaryKey || foreign.has(right.name)) - Number(left.primaryKey || foreign.has(left.name)));
+    const visible = [...keyColumns, ...otherColumns.slice(0, Math.max(0, 5 - keyColumns.length))];
+    const remaining = table.columns.length - visible.length;
+    const showNew = createdTable === table.name;
+    return `
+      <button class="diagram-card block-diagram-card${showNew ? " is-new" : ""}" type="button" data-diagram-table="${index}" aria-pressed="false" aria-label="Xem dữ liệu bảng ${escapeHtml(table.name)}" aria-controls="blockDiagramData">
+        <span class="diagram-card-title" title="${escapeHtml(table.name)}">${escapeHtml(table.name)}${showNew ? '<small>Mới</small>' : ""}</span>
+        <span class="diagram-fields">
+          ${visible.map((column) => renderDiagramField(column, foreign.has(column.name), query?.allColumns || selected.has(column.name), joined.has(column.name), !query)).join("")}
+          ${remaining ? `<small class="diagram-field-count">+${remaining} cột</small>` : ""}
+        </span>
+      </button>`;
+  }
+
+  function chooseBlockDiagramData(name) {
+    if (!blockGraph) return;
+    blockGraph.selected = name;
+    const { tables, relationships, result, tablePreviews } = blockGraph;
+    elements.blockDiagramColumns.querySelectorAll("[data-diagram-table]").forEach((card) => {
+      card.setAttribute("aria-pressed", String(tables[Number(card.dataset.diagramTable)].name === name));
+    });
+    elements.blockDiagramDataTitle.textContent = name ? `Dữ liệu · ${name}` : "Kết quả truy vấn";
+    const resultButton = elements.blockDiagramResultButton;
+    resultButton.hidden = !result;
+    resultButton.setAttribute("aria-pressed", String(!name));
+    const data = name ? tablePreviews?.get(name) : result;
+    let note;
+    if (!data) note = "Chưa đọc được dữ liệu xem trước.";
+    else if (!data.values.length) note = name ? "Bảng chưa có dữ liệu." : "Không có dòng nào khớp truy vấn.";
+    else if (data.hasMore) note = `Hiện ${data.values.length} dòng đầu.`;
+    else note = `${data.values.length} dòng`;
+    elements.blockDiagramData.innerHTML = (data?.values.length ? renderResultTable(data.columns, data.values) : "")
+      + `<p class="block-diagram-data-note">${escapeHtml(note)}</p>`;
+    const related = name ? relationships.filter((link) => link.source === name || link.target === name) : relationships;
+    elements.blockDiagramRelations.hidden = !related.length;
+    elements.blockDiagramRelations.innerHTML = related.map((link) => {
+      const from = `${link.source} · ${link.sourceColumns.join(", ")}`;
+      const target = link.target ?? link.referencedName;
+      const to = `${target} · ${link.targetColumns.every((column) => column != null) ? link.targetColumns.join(", ") : "khóa chính"}`;
+      return `<li><code>${escapeHtml(from)}</code><span>${link.join ? "=" : "→"}</span><code>${escapeHtml(to)}</code></li>`;
+    }).join("");
+    drawBlockDiagramLinks();
+  }
+
+  function renderBlockDiagram(index, detail) {
+    const step = blockImpact.steps[index];
+    let query = step.query;
+    for (let i = index - 1; !query && step.queryStep && blockImpact.steps[i]?.queryStep; i -= 1) {
+      query = blockImpact.steps[i].query;
+    }
+    const schema = detail.schema || [];
+    const names = query ? new Set(query.tables.map(foldSqliteName)) : getBlockDiagramTables(index, detail);
+    const involved = new Set(names);
+    const links = query ? query.joins.map((link) => ({ ...link, join: true })) : getDiagramRelationships(schema);
+    if (!query) {
+      links.forEach(({ source, target }) => {
+        if (target !== null && (names.has(foldSqliteName(source)) || names.has(foldSqliteName(target)))) {
+          involved.add(foldSqliteName(source));
+          involved.add(foldSqliteName(target));
+        }
+      });
+    }
+    const tables = schema.filter((table) => involved.has(foldSqliteName(table.name)));
+    if (!tables.length) return hideBlockDiagram();
+    const tableNames = new Map(tables.map((table) => [foldSqliteName(table.name), table.name]));
+    const relationships = links.filter((link) => tableNames.has(foldSqliteName(link.source))
+      && (link.target === null || tableNames.has(foldSqliteName(link.target))))
+      .map((link) => ({ ...link, source: tableNames.get(foldSqliteName(link.source)), target: link.target === null ? null : tableNames.get(foldSqliteName(link.target)) }));
+    const result = query && detail.status === "ok" ? detail.result : null;
+    blockGraph = { tables, relationships, result, tablePreviews: detail.tablePreviews, selected: null };
+    const createdTable = detail.status === "ok" && step.type === "create-table" && !detail.before ? detail.after?.name : null;
+    elements.blockDiagramLegend.innerHTML = query ? [
+      `<span class="block-graph-key block-graph-output">${query.allColumns ? "Lấy tất cả cột (*)" : "Cột lấy ra"}</span>`,
+      relationships.length ? '<span class="block-graph-key block-graph-join">Cột dùng để nối</span>' : "",
+    ].join("") : relationships.length ? '<span class="block-graph-key block-graph-join">Quan hệ khóa ngoại</span>' : "";
+    elements.blockDiagramColumns.innerHTML = getDiagramColumns(tables, relationships).map((column) =>
+      `<div class="diagram-column">${column.map(({ table, index: tableIndex }) =>
+        renderBlockDiagramCard(table, tableIndex, query, relationships, createdTable)).join("")}</div>`).join("");
+    elements.blockDiagramViewport.hidden = false;
+    elements.blockDiagramLegend.hidden = !elements.blockDiagramLegend.innerHTML;
+    elements.blockDiagramReadout.hidden = false;
+    const affected = detail.after?.name ?? detail.before?.name ?? query?.tables[0];
+    const focusedTable = tables.find((table) => affected && foldSqliteName(table.name) === foldSqliteName(affected));
+    chooseBlockDiagramData(result ? null : (focusedTable ?? tables[0]).name);
   }
 
   function moveDiagramCard(card, x, y, stage) {
@@ -878,7 +1177,11 @@
   async function syncAfterSql(previousDatabaseName, options = {}) {
     const databaseChanged = previousDatabaseName !== state.workspace.currentName;
     await refreshDatabaseList();
-    await refreshSchema({ newDatabase: databaseChanged, preserveBlocks: databaseChanged && options.preserveBlocks });
+    await refreshSchema({
+      newDatabase: databaseChanged,
+      preserveBlocks: databaseChanged && options.preserveBlocks,
+      impactRevision: options.impactRevision,
+    });
     if (databaseChanged) {
       loadHistory();
       saveEditorNow(state.workspace.currentName);
@@ -897,10 +1200,19 @@
     setBusy(true);
     setSaveState("Đang thực thi…", "saving");
     const previousDatabaseName = state.workspace.currentName;
+    const impactRevision = source === "blocks" ? blockImpact.revision : undefined;
     try {
+      if (source === "blocks" && !blockImpact.preview) {
+        global.clearTimeout(blockImpact.timer);
+        await loadBlockImpact(blockImpact.steps, impactRevision);
+      }
       const execution = await state.workspace.execute(command);
       renderExecution(execution);
-      await syncAfterSql(previousDatabaseName, { preserveBlocks: source === "blocks" });
+      await syncAfterSql(previousDatabaseName, { preserveBlocks: source === "blocks", impactRevision });
+      if (impactRevision === blockImpact.revision && blockImpact.preview) {
+        elements.blockImpactBadge.textContent = "Đã chạy SQL";
+        elements.blockImpactBadge.title = "Đang giữ bản xem trước của lần chạy vừa rồi";
+      }
       addHistory(command, execution);
       if (execution.transactionOpen) setSaveState("Transaction chưa lưu", "warning");
       else setSaveState("Đã lưu", "saved");
@@ -1057,6 +1369,15 @@
   }
 
   function bindUiEvents() {
+    elements.blockImpactStep.addEventListener("change", () => {
+      blockImpact.selected = elements.blockImpactStep.value;
+      renderBlockImpact();
+    });
+    elements.blockDiagramColumns.addEventListener("click", (event) => {
+      const card = event.target.closest("[data-diagram-table]");
+      if (card && blockGraph) chooseBlockDiagramData(blockGraph.tables[Number(card.dataset.diagramTable)].name);
+    });
+    elements.blockDiagramResultButton.addEventListener("click", () => chooseBlockDiagramData(null));
     document.querySelectorAll("[data-mode-tab]").forEach((button) => {
       button.addEventListener("click", () => setMode(button.dataset.modeTab));
     });
@@ -1087,6 +1408,7 @@
       if (elements.diagramNext.disabled) elements.diagramPrevious.focus();
     });
     if (typeof global.ResizeObserver === "function") {
+      new global.ResizeObserver(drawBlockDiagramLinks).observe(elements.blockDiagramStage);
       new global.ResizeObserver(() => {
         if (!elements.schemaDiagram.open) return;
         const stage = elements.diagramStage.getBoundingClientRect();
@@ -1228,6 +1550,7 @@
 
       state.builder = new global.SqlBlockBuilder({
         onRun: (sql) => executeSql(sql, "blocks"),
+        onPreviewChange: queueBlockImpact,
         onSendToEditor: (sql) => {
           setEditorSql(sql);
           showToast("Đã đưa câu lệnh sang SQL Editor.", "success");

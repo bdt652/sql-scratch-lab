@@ -5,6 +5,10 @@
   const DB_VERSION = 1;
   const DATABASE_STORE = "databases";
   const ACTIVE_DATABASE_KEY = "sqlite-scratch-active-database";
+  const PREVIEW_ROWS = 5;
+  const PREVIEW_QUERY_SCAN_LIMIT = 101;
+  const PREVIEW_QUERY_TYPES = new Set(["select", "from", "join", "where", "and", "or", "order", "limit"]);
+  const PREVIEW_WRITE_TYPES = new Set(["insert", "update", "delete"]);
 
   const SAMPLE_DATABASE_SQL = `
 PRAGMA foreign_keys = ON;
@@ -226,6 +230,139 @@ WHERE score >= 8;
 
   function quoteSqlString(value) {
     return `'${String(value).replaceAll("'", "''")}'`;
+  }
+
+  function quoteSqlIdentifier(value) {
+    return `"${String(value).replaceAll('"', '""')}"`;
+  }
+
+  function foldSqliteName(name) {
+    return name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+  }
+
+  function readSchemaObject(database, [type, name, tableName, sql], includeGenerated = false) {
+    const object = { type, name, tableName, sql: sql || "", columns: [], foreignKeys: [] };
+    if (type === "table" || type === "view") {
+      const pragma = includeGenerated ? "table_xinfo" : "table_info";
+      const columnResult = database.exec(`PRAGMA main.${pragma}(${quoteSqlString(name)});`);
+      const visible = (columnResult[0]?.values || []).filter((column) => column[6] !== 1);
+      object.columns = visible.map((column) => ({
+        cid: column[0],
+        name: column[1],
+        type: column[2] || "ANY",
+        notNull: Boolean(column[3]),
+        defaultValue: column[4],
+        primaryKey: Boolean(column[5]),
+        primaryKeyPosition: column[5],
+      }));
+    }
+    if (type === "table") {
+      const foreignKeyResult = database.exec(`PRAGMA main.foreign_key_list(${quoteSqlString(name)});`);
+      object.foreignKeys = (foreignKeyResult[0]?.values || []).map((key) => ({
+        id: key[0],
+        sequence: key[1],
+        table: key[2],
+        from: key[3],
+        to: key[4],
+        onUpdate: key[5],
+        onDelete: key[6],
+      }));
+    }
+    return object;
+  }
+
+  function readSchema(database, queryableOnly = false) {
+    const master = database.exec(`
+      SELECT type, name, tbl_name, sql
+      FROM main.sqlite_master
+      WHERE name NOT GLOB 'sqlite_*'${queryableOnly ? " AND type IN ('table', 'view')" : ""}
+      ORDER BY CASE type
+        WHEN 'table' THEN 1
+        WHEN 'view' THEN 2
+        WHEN 'index' THEN 3
+        WHEN 'trigger' THEN 4
+        ELSE 5
+      END, name COLLATE NOCASE;
+    `);
+    return (master[0]?.values || []).map((row) => readSchemaObject(database, row, queryableOnly));
+  }
+
+  function readPreviewRows(statement, finish, scanLimit = PREVIEW_ROWS + 1) {
+    try {
+      const columns = statement.getColumnNames();
+      const values = [];
+      let rowsRead = 0;
+      while (statement.step()) {
+        rowsRead += 1;
+        if (values.length < PREVIEW_ROWS) {
+          values.push(statement.get());
+        }
+        if (!finish && rowsRead >= scanLimit) return { columns, values, hasMore: true };
+      }
+      return { columns, values, hasMore: rowsRead > values.length, totalRows: rowsRead };
+    } finally {
+      statement.free();
+    }
+  }
+
+  function readPreviewTableData(database, name, whereSql = "") {
+    const table = quoteSqlIdentifier(name);
+    const query = `SELECT * FROM "main".${table}${whereSql ? ` ${whereSql}` : ""} LIMIT ?;`;
+    const { columns, values, hasMore } = readPreviewRows(database.prepare(query, [PREVIEW_ROWS + 1]), false);
+    return { columns, values, hasMore };
+  }
+
+  function readPreviewTable(database, tableName, whereSql = "") {
+    if (!tableName) return null;
+    const master = database.exec(`
+      SELECT type, name, tbl_name, sql FROM main.sqlite_master
+      WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE;
+    `, [tableName]);
+    const row = master[0]?.values?.[0];
+    if (!row) return null;
+
+    const { name, columns, foreignKeys } = readSchemaObject(database, row, true);
+    const { values, hasMore } = readPreviewTableData(database, name, whereSql);
+    return {
+      name,
+      columns: columns.map((column) => ({
+        ...column,
+        foreignKeys: foreignKeys.filter((key) => key.from === column.name),
+      })),
+      foreignKeys,
+      values,
+      hasMore,
+    };
+  }
+
+  function getPreviewGraphTables(schema, touchedNames, queryTables) {
+    if (queryTables) {
+      const names = new Set(queryTables.map(foldSqliteName));
+      return schema.filter(({ name }) => names.has(foldSqliteName(name)));
+    }
+
+    const involved = new Set(touchedNames);
+    for (const { name, foreignKeys } of schema) {
+      const source = foldSqliteName(name);
+      for (const key of foreignKeys) {
+        const target = foldSqliteName(key.table);
+        if (touchedNames.has(source) || touchedNames.has(target)) {
+          involved.add(source);
+          involved.add(target);
+        }
+      }
+    }
+    return schema.filter(({ name }) => involved.has(foldSqliteName(name)));
+  }
+
+  function preparePreviewWrite(database, sql) {
+    const returning = `${sql.replace(/;\s*$/, "")} RETURNING *;`;
+    try {
+      return database.prepare(returning);
+    } catch (error) {
+      if (!/RETURNING is not available on virtual tables|cannot use RETURNING on a view/i.test(error.message)) throw error;
+      return database.prepare(sql);
+    }
   }
 
   function arrayBufferFromBytes(bytes) {
@@ -719,8 +856,138 @@ WHERE score >= 8;
       return new Uint8Array(record.data);
     }
 
+    async previewBlockSteps(steps) {
+      const currentRecord = this.currentRecord;
+      const currentName = this.currentName;
+      const currentSnapshotWarning = this.transactionDepth > 0 || this.dirty
+        ? "Bản xem thử dùng trạng thái đã lưu. Thay đổi chưa lưu trong cơ sở dữ liệu hiện tại chưa xuất hiện ở đây."
+        : undefined;
+      const output = [];
+      const touchedNames = new Set();
+      const tablePreviewCache = new Map();
+      let blocked = false;
+      let database;
+      let schema = [];
+      let snapshotWarning;
+      let queryTables;
+
+      const openPreview = (record) => {
+        const next = record ? new this.SQL.Database(new Uint8Array(record.data)) : new this.SQL.Database();
+        let nextSchema;
+        try {
+          next.run("PRAGMA foreign_keys = ON;");
+          nextSchema = readSchema(next, true);
+        } catch (error) {
+          next.close();
+          throw error;
+        }
+        database?.close();
+        database = next;
+        schema = nextSchema;
+        tablePreviewCache.clear();
+      };
+
+      const ensurePreview = () => {
+        if (database) return;
+        openPreview(currentRecord);
+        snapshotWarning = currentSnapshotWarning;
+      };
+
+      const addStep = (step, detail) => {
+        if (detail.status === "ok") {
+          if (step.type === "create-database") {
+            touchedNames.clear();
+            detail.databaseTables.forEach((name) => touchedNames.add(foldSqliteName(name)));
+          }
+          if (step.tableBefore && step.tableAfter && step.tableBefore !== step.tableAfter) {
+            touchedNames.delete(foldSqliteName(step.tableBefore));
+          }
+          if (step.tableAfter) touchedNames.add(foldSqliteName(detail.after?.name || step.tableAfter));
+        }
+        const names = new Set(touchedNames);
+        if (detail.status !== "ok" && step.tableBefore) names.add(foldSqliteName(step.tableBefore));
+        const tablePreviews = new Map();
+        for (const { name } of getPreviewGraphTables(schema, names, queryTables)) {
+          if (!tablePreviewCache.has(name)) {
+            try {
+              tablePreviewCache.set(name, readPreviewTableData(database, name));
+            } catch {
+              tablePreviewCache.set(name, null);
+            }
+          }
+          const snapshot = tablePreviewCache.get(name);
+          if (snapshot) tablePreviews.set(name, snapshot);
+        }
+        output.push({ ...detail, schema, tablePreviews });
+      };
+
+      try {
+        for (const step of steps) {
+          const isQuery = PREVIEW_QUERY_TYPES.has(step.type);
+          queryTables = isQuery ? step.query?.tables ?? queryTables : undefined;
+          if (blocked) {
+            addStep(step, { status: "blocked" });
+            continue;
+          }
+          if (step.error || !step.sql) {
+            ensurePreview();
+            addStep(step, { status: "waiting", error: step.error });
+            blocked = !isQuery;
+            continue;
+          }
+
+          const detail = { status: "ok" };
+          try {
+            if (step.type === "create-database") {
+              const { commands } = parseLeadingDatabaseCommands(step.sql);
+              const command = commands[0];
+              if (command?.type !== "create-database") throw new Error("Không tìm thấy tên database cần tạo.");
+              const existingName = await this.resolveDatabaseName(command.name);
+              if (existingName && !command.ifNotExists) throw new Error(`Database “${existingName}” đã tồn tại.`);
+              openPreview(existingName ? await this.storage.get(existingName) : null);
+              detail.databaseTables = schema.map(({ name }) => name);
+              if (existingName === currentName) snapshotWarning = currentSnapshotWarning;
+            } else {
+              ensurePreview();
+              const isWrite = PREVIEW_WRITE_TYPES.has(step.type);
+              if (step.tableBefore) {
+                detail.before = readPreviewTable(database, step.tableBefore, step.whereSql);
+              }
+              const changesBefore = isWrite ? database.exec("SELECT total_changes();")[0].values[0][0] : 0;
+              if (isWrite) tablePreviewCache.clear();
+              const statement = isWrite ? preparePreviewWrite(database, step.sql) : database.prepare(step.sql);
+              const result = readPreviewRows(statement, !isQuery, PREVIEW_QUERY_SCAN_LIMIT);
+              if (result.columns.length) detail.result = result;
+              if (isWrite) detail.changes = database.exec("SELECT total_changes();")[0].values[0][0] - changesBefore;
+              if (step.type === "create-table" || step.type === "alter-table") {
+                tablePreviewCache.clear();
+                schema = readSchema(database, true);
+              }
+              if (step.tableAfter) {
+                detail.after = readPreviewTable(database, step.tableAfter);
+                if (detail.after) {
+                  const { name, columns, values, hasMore } = detail.after;
+                  tablePreviewCache.set(name, { columns: columns.map((column) => column.name), values, hasMore });
+                }
+              }
+            }
+          } catch (error) {
+            detail.status = "error";
+            detail.error = error.message || String(error);
+            blocked = !isQuery;
+            if (step.type === "create-database") ensurePreview();
+          }
+          addStep(step, detail);
+        }
+      } finally {
+        database?.close();
+      }
+
+      return { steps: output, snapshotWarning };
+    }
+
     readTablePage(tableName, offset, limit) {
-      const table = `"${String(tableName).replaceAll('"', '""')}"`;
+      const table = quoteSqlIdentifier(tableName);
       const statement = this.database.prepare(`SELECT * FROM "main".${table} LIMIT ? OFFSET ?`, [limit, offset]);
       try {
         const columns = statement.getColumnNames();
@@ -733,48 +1000,7 @@ WHERE score >= 8;
     }
 
     getSchema() {
-      const master = this.database.exec(`
-        SELECT type, name, tbl_name, sql
-        FROM main.sqlite_master
-        WHERE name NOT GLOB 'sqlite_*'
-        ORDER BY CASE type
-          WHEN 'table' THEN 1
-          WHEN 'view' THEN 2
-          WHEN 'index' THEN 3
-          WHEN 'trigger' THEN 4
-          ELSE 5
-        END, name COLLATE NOCASE;
-      `);
-      const rows = master[0]?.values || [];
-
-      return rows.map(([type, name, tableName, sql]) => {
-        const object = { type, name, tableName, sql: sql || "", columns: [], foreignKeys: [] };
-        if (type === "table" || type === "view") {
-          const columnResult = this.database.exec(`PRAGMA main.table_info(${quoteSqlString(name)});`);
-          object.columns = (columnResult[0]?.values || []).map((column) => ({
-            cid: column[0],
-            name: column[1],
-            type: column[2] || "ANY",
-            notNull: Boolean(column[3]),
-            defaultValue: column[4],
-            primaryKey: Boolean(column[5]),
-            primaryKeyPosition: column[5],
-          }));
-          if (type === "table") {
-            const foreignKeyResult = this.database.exec(`PRAGMA main.foreign_key_list(${quoteSqlString(name)});`);
-            object.foreignKeys = (foreignKeyResult[0]?.values || []).map((key) => ({
-              id: key[0],
-              sequence: key[1],
-              table: key[2],
-              from: key[3],
-              to: key[4],
-              onUpdate: key[5],
-              onDelete: key[6],
-            }));
-          }
-        }
-        return object;
-      });
+      return readSchema(this.database);
     }
 
     getStatus() {

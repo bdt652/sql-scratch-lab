@@ -9,7 +9,7 @@
     />
     <meta name="theme-color" content="#ffffff" />
     <title>SQLite Scratch Lab</title>
-    <link rel="stylesheet" href="styles.css?v=20261215.3" />
+    <link rel="stylesheet" href="styles.css?v=20261215.6" />
   </head>
   <body>
     <div class="loading-screen" id="loadingScreen" role="status" aria-live="polite">
@@ -197,7 +197,12 @@ ORDER BY s.score DESC;</textarea>
                 <section class="block-workspace-column" aria-labelledby="workspaceTitle">
                   <div class="subpanel-heading">
                     <h2 id="workspaceTitle">Vùng ghép</h2>
-                    <button class="text-button danger-text" id="clearBlocksButton" type="button">Xóa tất cả</button>
+                    <div class="block-workspace-actions">
+                      <button class="text-button danger-text" id="clearBlocksButton" type="button">Xóa tất cả</button>
+                      <button class="button run-button" id="runBlockButton" type="button" disabled>
+                        <span aria-hidden="true">▶</span> Chạy SQL
+                      </button>
+                    </div>
                   </div>
                   <div id="workspace" class="workspace" aria-label="Thả các khối SQL vào đây">
                     <div class="empty-workspace" id="emptyWorkspace">
@@ -211,22 +216,56 @@ ORDER BY s.score DESC;</textarea>
                   </div>
                 </section>
 
-                <aside class="block-preview-column" aria-labelledby="blockPreviewTitle">
+                <aside class="block-diagram" aria-labelledby="blockDiagramTitle">
+                  <div class="block-diagram-heading">
+                    <h2 id="blockDiagramTitle">Sơ đồ bảng</h2>
+                    <span id="blockImpactBadge" title="Chỉ áp dụng vào cơ sở dữ liệu khi bấm Chạy SQL">Mô phỏng</span>
+                  </div>
+                  <label class="sr-only" for="blockImpactStep">Chọn khối để xem sơ đồ và dữ liệu</label>
+                  <select id="blockImpactStep" hidden></select>
+                  <p class="block-impact-note" id="blockImpactNotice" role="status" hidden></p>
+                  <p class="block-impact-note" id="blockImpactStatus" role="status">Thêm khối để xem bảng và quan hệ.</p>
+                  <div class="block-diagram-legend" id="blockDiagramLegend" hidden></div>
+                  <div class="diagram-viewport block-diagram-viewport" id="blockDiagramViewport" role="region" aria-labelledby="blockDiagramTitle" tabindex="0" hidden>
+                    <div class="diagram-stage" id="blockDiagramStage">
+                      <svg class="diagram-edges" aria-hidden="true" focusable="false">
+                        <defs>
+                          <marker id="blockGraphArrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+                            <path fill="#6246ea" d="M0 0 7 3.5 0 7Z" />
+                          </marker>
+                        </defs>
+                        <g id="blockDiagramLinks"></g>
+                      </svg>
+                      <div class="diagram-columns" id="blockDiagramColumns"></div>
+                    </div>
+                  </div>
+                  <section class="block-diagram-readout" aria-label="Dữ liệu và quan hệ" id="blockDiagramReadout" hidden>
+                    <div class="block-diagram-data-heading">
+                      <h3 id="blockDiagramDataTitle" aria-live="polite"></h3>
+                      <button class="text-button" id="blockDiagramResultButton" type="button" hidden>Kết quả truy vấn</button>
+                    </div>
+                    <div id="blockDiagramData"></div>
+                    <ul class="block-diagram-relations" id="blockDiagramRelations" aria-label="Các cột nối với nhau" hidden></ul>
+                  </section>
+                </aside>
+
+                <section class="block-preview-column" aria-labelledby="blockPreviewTitle">
                   <div class="subpanel-heading">
                     <h2 id="blockPreviewTitle">SQL tạo ra</h2>
-                    <button class="text-button" id="copyBlockSqlButton" type="button" disabled>Sao chép</button>
+                    <div class="block-code-actions">
+                      <button class="text-button" id="copyBlockSqlButton" type="button" disabled>Sao chép</button>
+                      <button class="text-button" id="sendBlockToEditorButton" type="button" disabled>Đưa sang editor</button>
+                    </div>
                   </div>
                   <div class="sql-preview-shell">
                     <pre id="blockSqlPreview" class="sql-preview"><code><span class="sql-comment">-- Thêm khối để bắt đầu</span></code></pre>
                   </div>
                   <div class="validation-message" id="blockValidationMessage" role="status"></div>
-                  <div class="block-preview-actions">
-                    <button class="button button-ghost" id="sendBlockToEditorButton" type="button" disabled>Đưa sang editor</button>
-                    <button class="button run-button" id="runBlockButton" type="button" disabled>
-                      <span aria-hidden="true">▶</span> Chạy SQL
-                    </button>
-                  </div>
-                </aside>
+                  <details class="block-impact" id="blockImpactDetails" hidden>
+                    <summary>Chi tiết thay đổi của khối</summary>
+                    <div class="block-impact-content" id="blockImpactContent"></div>
+                  </details>
+                </section>
               </div>
             </section>
           </section>
@@ -360,8 +399,8 @@ ORDER BY s.score DESC;</textarea>
     </dialog>
 
     <script src="vendor/sql-wasm.js?v=1.14.1"></script>
-    <script src="database.js?v=20261215.2"></script>
-    <script src="block-builder.js?v=20261215.1"></script>
-    <script src="app.js?v=20261215.3"></script>
+    <script src="database.js?v=20261215.6"></script>
+    <script src="block-builder.js?v=20261215.5"></script>
+    <script src="app.js?v=20261215.6"></script>
   </body>
 </html>

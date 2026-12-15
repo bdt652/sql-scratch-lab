@@ -1126,23 +1126,262 @@ summary:focus-visible,
 
 .blocks-mode {
   background: var(--surface-soft);
+  container: block-studio / inline-size;
+}
+
+.workbench-panel {
+  overflow: clip;
 }
 
 .block-studio-grid {
   display: grid;
-  grid-template-columns: 190px minmax(0, 1fr) 300px;
+  grid-template-columns: clamp(150px, 12%, 190px) minmax(0, 1fr) clamp(320px, 31%, 510px);
+  grid-template-areas:
+    "palette workspace diagram"
+    "palette code diagram";
 }
 
 .block-palette-column,
 .block-workspace-column,
-.block-preview-column {
+.block-preview-column,
+.block-diagram {
   min-width: 0;
   padding: 11px;
 }
 
-.block-palette-column,
-.block-workspace-column {
+.block-palette-column {
+  grid-area: palette;
   border-right: 1px solid var(--line);
+}
+
+.block-workspace-column { grid-area: workspace; }
+
+.block-preview-column {
+  grid-area: code;
+  border-top: 1px solid var(--line);
+}
+
+.block-diagram {
+  position: sticky;
+  top: 58px;
+  grid-area: diagram;
+  align-self: start;
+  max-height: calc(100dvh - 60px);
+  overflow: auto;
+  border-left: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.block-diagram-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 8px 0 7px;
+}
+
+.block-diagram-legend:empty {
+  display: none;
+}
+
+.block-graph-key {
+  padding: 1px 4px;
+  border-radius: 4px;
+  white-space: nowrap;
+  font-size: 0.65rem;
+  font-weight: 750;
+}
+
+.block-graph-output {
+  color: #08634b;
+  background: var(--green-soft);
+}
+
+.block-graph-join {
+  color: var(--purple-dark);
+  background: var(--purple-soft);
+}
+
+.block-diagram .block-diagram-viewport {
+  max-height: min(36dvh, 310px);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.block-diagram .diagram-columns {
+  min-height: 126px;
+  grid-auto-columns: 7rem;
+  gap: 24px;
+  padding: 11px 25px 11px 10px;
+}
+
+.block-diagram .diagram-column {
+  gap: 13px;
+}
+
+.block-diagram-card.diagram-card {
+  width: 100%;
+}
+
+.block-diagram-card .diagram-card-title {
+  padding: 5px 6px;
+  font-size: 0.7rem;
+  cursor: pointer;
+  touch-action: auto;
+}
+
+.block-diagram-card .diagram-card-title::after {
+  content: none;
+}
+
+.block-diagram-card.is-new {
+  border-color: #75bfa7;
+}
+
+.block-diagram-card.is-new .diagram-card-title {
+  color: #08634b;
+  background: var(--green-soft);
+}
+
+.block-diagram-card .diagram-card-title small {
+  margin-left: 5px;
+  font-family: inherit;
+  font-size: 0.63rem;
+}
+
+.block-diagram-card .diagram-fields {
+  gap: 3px;
+  padding: 5px;
+  font-size: 0.61rem;
+}
+
+.block-diagram-card .diagram-field {
+  gap: 2px;
+  padding: 1px 2px;
+  border-radius: 3px;
+}
+
+.block-diagram-card .diagram-field.is-output {
+  background: #f4fbf8;
+}
+
+.block-diagram-card .diagram-field.is-join-key {
+  box-shadow: inset 2px 0 var(--purple);
+}
+
+.block-diagram-card .diagram-field-name {
+  min-width: 0;
+}
+
+.block-diagram-card :is(.diagram-key, .block-graph-key) {
+  padding-inline: 2px;
+  font-size: 0.58rem;
+}
+
+.block-diagram .diagram-link {
+  stroke: #818ba8;
+}
+
+.block-diagram .diagram-link:is(.active, .is-query-join) {
+  stroke: var(--purple);
+}
+
+.block-diagram .diagram-link.is-query-join {
+  stroke-width: 2px;
+  stroke-dasharray: 4 3;
+}
+
+.block-diagram-readout {
+  margin-top: 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.block-diagram-data-heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.block-diagram-data-heading h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.77rem;
+}
+
+.block-diagram-data-heading .text-button {
+  padding: 3px 0;
+  font-size: 0.68rem;
+}
+
+.block-diagram-data-note {
+  margin: 0;
+  padding: 5px 8px;
+  color: var(--muted);
+  font-size: 0.66rem;
+}
+
+.block-diagram-readout :is(th, td) {
+  max-width: 13rem;
+  padding: 6px 8px;
+}
+
+.block-diagram-relations {
+  display: grid;
+  gap: 5px;
+  max-height: 6rem;
+  margin: 0;
+  padding: 7px 8px;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+  list-style: none;
+}
+
+.block-diagram-relations li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  align-items: baseline;
+  overflow-wrap: anywhere;
+  font-size: 0.68rem;
+}
+
+.block-diagram-relations span {
+  color: var(--purple-dark);
+  font-weight: 800;
+}
+
+@container block-studio (max-width: 870px) {
+  .block-studio-grid {
+    grid-template-columns: 150px minmax(0, 1fr);
+    grid-template-areas: "palette workspace" "palette diagram" "palette code";
+  }
+
+  .block-diagram {
+    position: static;
+    max-height: none;
+    overflow: visible;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+}
+
+.block-impact {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.block-impact summary {
+  width: fit-content;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
 }
 
 .subpanel-heading {
@@ -1630,11 +1869,154 @@ summary:focus-visible,
   background: var(--red-soft);
 }
 
-.block-preview-actions {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+.block-workspace-actions,
+.block-code-actions,
+.block-diagram-heading {
+  display: flex;
+  align-items: center;
   gap: 8px;
+}
+
+.block-workspace-actions .run-button {
+  width: auto;
+  min-height: 34px;
+  padding-inline: 10px;
+}
+
+.block-diagram-heading {
+  justify-content: space-between;
+  min-height: 34px;
+  margin-bottom: 9px;
+}
+
+.block-diagram-heading h2 {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.block-diagram-heading span {
+  padding: 2px 7px;
+  border-radius: 6px;
+  color: var(--purple-dark);
+  background: var(--purple-soft);
+  font-size: 0.69rem;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+.block-diagram select {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  color: var(--ink);
+  background: var(--surface);
+  font-family: var(--mono);
+  font-size: 0.76rem;
+}
+
+.block-impact-note {
+  margin: 10px 0;
+  overflow-wrap: anywhere;
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+}
+
+.block-impact-note:empty {
+  margin: 0;
+}
+
+.block-impact-note.is-error {
+  color: #a53d4b;
+}
+
+.block-impact-content {
+  display: grid;
+  gap: 8px;
+  max-height: 56dvh;
+  overflow-y: auto;
+}
+
+.block-impact-content:not(:empty) {
   margin-top: 8px;
+}
+
+.impact-card {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.impact-card h3 {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 8px;
+  margin: 0;
+  padding: 7px 9px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-soft);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.impact-card h3 code {
+  margin-right: auto;
+  color: var(--purple-dark);
+}
+
+.impact-card h3 small {
+  color: var(--muted);
+  font-size: 0.65rem;
+}
+
+.impact-card.impact-added h3,
+.impact-fields .impact-added {
+  background: var(--green-soft);
+}
+
+.impact-card.impact-removed h3,
+.impact-fields .impact-removed {
+  background: var(--red-soft);
+}
+
+.impact-card :is(th, td) {
+  max-width: 16rem;
+  padding: 6px 8px;
+}
+
+.impact-fields,
+.impact-database-tables {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+}
+
+.impact-fields li,
+.impact-database-tables li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  font-size: 0.72rem;
+  overflow-wrap: anywhere;
+}
+
+.impact-fields small {
+  flex-basis: 100%;
+  color: var(--purple-dark);
+}
+
+.impact-field-type {
+  margin-left: auto;
+  color: var(--muted);
 }
 
 .results-header {
@@ -2495,9 +2877,6 @@ summary:focus-visible,
     justify-content: flex-end;
   }
 
-  .block-studio-grid {
-    grid-template-columns: 175px minmax(0, 1fr) 270px;
-  }
 }
 
 @media (max-width: 1000px) {
@@ -2514,19 +2893,6 @@ summary:focus-visible,
   .studio-layout.explorer-open {
     grid-template-columns: 230px minmax(0, 1fr);
     gap: 10px;
-  }
-
-  .block-studio-grid {
-    grid-template-columns: 175px minmax(0, 1fr);
-  }
-
-  .block-preview-column {
-    grid-column: 1 / -1;
-    border-top: 1px solid var(--line);
-  }
-
-  .block-workspace-column {
-    border-right: 0;
   }
 
   .sql-preview-shell {
@@ -2566,6 +2932,10 @@ summary:focus-visible,
 
   .template-picker > label {
     width: 100%;
+  }
+
+  .block-impact-content {
+    max-height: min(55dvh, 420px);
   }
 }
 
@@ -2714,6 +3084,7 @@ summary:focus-visible,
 
   .block-studio-grid {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "palette" "workspace" "diagram" "code";
   }
 
   .block-palette-column {
@@ -2791,9 +3162,6 @@ summary:focus-visible,
     display: none;
   }
 
-  .block-preview-actions {
-    grid-template-columns: 1fr;
-  }
 }
 
 @media (max-width: 520px) {
